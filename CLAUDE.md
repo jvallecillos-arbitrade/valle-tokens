@@ -1,0 +1,64 @@
+# ValleTokens
+
+App de Windows que se queda junto al reloj y enseña cuánto llevas gastado de los límites de uso de **Claude** (Claude Code / claude.ai) y de **Codex** (ChatGPT): ventana de 5 horas, semana y límites por modelo, con la hora a la que se reinicia cada uno. Además, los tokens de Claude Code gastados hoy y en 7 días en este equipo. Interfaz en español. Inspirada en la app de barra de menús de Mac de un compañero.
+
+## Compilar
+
+```
+build.cmd
+```
+
+Usa el `csc.exe` de .NET Framework 4.x que trae Windows (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319`), sin SDK. Genera `bin\ValleTokens.exe` (un único archivo) y, si falta, crea `app.ico` con `tools\MakeIcon.cs`.
+
+**Solo C# 5:** nada de `$""`, `?.`, `nameof`, propiedades con `=>` ni inicializadores de propiedades automáticas.
+
+`Program.cs` lleva `[assembly: TargetFramework(".NETFramework,Version=v4.8")]`: sin él, .NET usa el manejo antiguo de rutas y no lee las carpetas de más de 260 caracteres (los espacios de trabajo de la app de Claude en `.claude\projects`).
+
+## Instalar / actualizar
+
+`bin\ValleTokens.exe /install` (o abrir el exe y responder Sí). Instala para el usuario actual, sin administrador, en `%LOCALAPPDATA%\Programs\ValleTokens`: acceso directo en el menú Inicio, arranque con Windows (`HKCU\...\Run`, valor «ValleTokens») y entrada de desinstalación (`/uninstall`). Si hay uno abierto, se cierra antes (evento `Local\ValleTokens.Salir`) y se vuelve a abrir después.
+
+**Desde Claude Code no se instala directamente:** la app de escritorio de Claude es MSIX y los procesos que lanza ven una copia aparte de `HKCU` y de `%APPDATA%`. Hay que instalar con una tarea programada de un solo uso (`schtasks /create /xml` con `LogonTrigger` del usuario e `InteractiveToken`, `schtasks /run`, y borrarla), igual que ValleView, y leer `registro.txt` de la misma forma.
+
+## Versiones y actualizaciones
+
+- Cada versión: subir `AssemblyVersion` y `AssemblyFileVersion` en `src/Program.cs` y añadir su entrada **arriba** de `Changelog.All` en `src/AboutForm.cs`.
+- Se publica en GitHub (`jvallecillos-arbitrade/valle-tokens`, público) con la etiqueta `vX.Y.Z` igual a la versión y **`ValleTokens.exe` como archivo adjunto**.
+- `Updater` mira `releases/latest` cada 20 h (y desde el menú), descarga a `%TEMP%\ValleTokens actualización`, comprueba MZ + ProductName + FileVersion y lanza `/install /novedades`. El nuevo enseña un globo «Actualizado a la X».
+
+## De dónde salen los datos
+
+Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
+
+- **Claude** (`ClaudeSource`): la sesión de **Claude Code de terminal** en `%USERPROFILE%\.claude\.credentials.json` (`claudeAiOauth`: `accessToken`, `refreshToken`, `expiresAt` en ms, `scopes`, `subscriptionType`). `GET https://api.anthropic.com/api/oauth/usage` con `Authorization: Bearer` y `anthropic-beta: oauth-2025-04-20`. Respuesta: `five_hour`, `seven_day`, `seven_day_<modelo>` (`utilization` 0-100, `resets_at` ISO), `extra_usage`. Los límites de un modelo solo se enseñan si pasan de 0; `seven_day_oauth_apps` se ignora.
+  - La app de escritorio de Claude **no** deja su sesión en ese archivo (la guarda ella). Si no hay sesión, la ventana ofrece «Iniciar sesión en Claude Code», que abre una consola con `claude auth login` usando la Claude Code más nueva del equipo (la que trae la app de escritorio en `%LOCALAPPDATA%\Claude-Data\*\claude-code\<versión>\…\claude.exe`, `~\.local\bin` o el PATH).
+  - El acceso caduca en horas. Se renueva como lo hace Claude Code (`POST https://platform.claude.com/v1/oauth/token`, y si falla `console.anthropic.com`, con `grant_type=refresh_token`, `client_id` de Claude Code y `scope`) y **se escribe de vuelta** en el mismo archivo (el token de renovación solo vale una vez; si no se guarda, Claude Code pierde la sesión). Antes de renovar se relee el archivo por si Claude Code ya lo hizo.
+  - Un 429 no dice nada de tu cuota: se espera 5, 10, 20… hasta 30 min (o lo que diga `Retry-After`) y se siguen enseñando los últimos datos.
+  - Respaldo sin sesión: `%LOCALAPPDATA%\Claude-Data\*\plan-usage-history.json` de la app de escritorio (`samples[].t` en ms, `u.fh` = 5 h, `u.sd` = semana). Se actualiza poco y no trae la hora de reinicio: la 5 h solo si la muestra tiene menos de 5 h, la semana si tiene menos de 3 días.
+- **Codex** (`CodexSource`): `%USERPROFILE%\.codex\auth.json` (o `CODEX_HOME`), `tokens.access_token` y `tokens.account_id`. `GET https://chatgpt.com/backend-api/wham/usage` con `Authorization: Bearer` y `ChatGPT-Account-Id`. Respuesta: `plan_type`, `rate_limit.primary_window` / `secondary_window` (`used_percent`, `limit_window_seconds` 18000 = 5 h, 604800 = semana, `reset_at` en s), `additional_rate_limits`. La sesión la renueva Codex al usarse; si caduca (401) se pide abrir Codex. Las sesiones de Codex ya no se guardan como `.jsonl` sino en sqlite, así que no se leen.
+- **Tokens de Claude Code** (`ClaudeTokens`): suma `input_tokens + output_tokens + cache_creation_input_tokens + cache_read_input_tokens` de las líneas `"type":"assistant"` de `%USERPROFILE%\.claude\projects\**\*.jsonl` modificados en los últimos 7 días, sin repetir `message.id + requestId`. Los totales se toman del principio del bloque `usage` (después vienen `iterations` con objetos anidados). Cada archivo se cachea por tamaño y fecha: la primera lectura tarda unos segundos, las siguientes milisegundos.
+
+**Privacidad:** los tokens de sesión solo se leen en este equipo y solo se mandan al dominio oficial de cada servicio (y el de renovación, a Anthropic). Nunca se apuntan en el registro. A GitHub solo se pregunta por la última versión, con User-Agent `ValleTokens/<versión>`.
+
+## Probar sin intervención
+
+`VALLETOKENS_TEST=<carpeta> ValleTokens.exe` consulta de verdad Claude y Codex, cuenta los tokens y guarda en la carpeta:
+- `datos.txt` (lo leído, tiempos y la Claude Code encontrada; sin tokens ni correos),
+- `ventana.png` y `ventana-150.png` (con los datos reales, al 100 % y 150 %),
+- `ejemplo.png` (datos inventados con naranja y rojo) y `ejemplo-sin-sesion.png`,
+- `iconos.png` (el icono del reloj a 16, 20, 24 y 32 px sobre barra oscura y clara).
+
+## Estructura
+
+- `src/Program.cs`: arranque (una sola instancia con el mutex `Local\ValleTokens.Instancia`; si ya hay una, le pide que enseñe la ventana con `Local\ValleTokens.Mostrar`), `/install`, `/uninstall`, `/portable`, `/novedades`, `/bienvenida`, versión y `Tests`.
+- `src/Usage.cs`: `Limit`, `ServiceState`, JSON (`J`, con `JavaScriptSerializer`), `Http`, `ClaudeSource`, `DesktopHistory`, `CodexSource` y `ClaudeTokens`.
+- `src/TrayApp.cs`: icono (`NotifyIcon` con menú nativo `ContextMenu`), consulta cada 5 min (`refresh.minutes`) en otro hilo, al abrir la ventana si los datos tienen más de 1 min y al volver de suspensión; si falla, se siguen viendo los últimos datos buenos. Avisos con globo al pasar del 80 % y del 95 % (una vez por límite y ventana, `alerts.sent`). `TrayIcon` dibuja el porcentaje más alto (verde < 70, naranja < 90, rojo). `TrayPromote` pone el icono a la vista en Windows 11 una sola vez si el usuario no ha decidido nada (`HKCU\Control Panel\NotifyIconSettings\*\IsPromoted`).
+- `src/Popup.cs`: la ventana junto al reloj, dibujada a mano (`Look.Render`) en píxeles reales: la app es **PerMonitorV2** (`app.manifest`) y la escala sale del monitor donde está el ratón. Se cierra al perder el foco o con Esc; F5 actualiza. Esquinas redondeadas de Windows 11 con DWM.
+- `src/AboutForm.cs`: `Changelog` y la ventana Acerca de (se crea con escala de sistema, `Native.WithSystemDpi`, porque WinForms no se lleva bien con PerMonitorV2).
+- `src/Installer.cs`, `src/Updater.cs`: instalación y actualizaciones.
+- `src/Log.cs`: registro (`%APPDATA%\ValleTokens\registro.txt`) y `Settings` (`config.txt`: `refresh.minutes`, `alerts`, `autostart`, `update.auto`, `update.lastCheck`, `tray.promoted`).
+
+## Notas
+
+- El antivirus del equipo de trabajo borra los `.ps1` creados en el proyecto: la compilación usa `.cmd`.
+- Otras apps parecidas que sirvieron de referencia: UsageTray (renovación con escritura de vuelta), limit-tray (esperas ante 429), majihanaya (historial de la app de escritorio de Claude).
