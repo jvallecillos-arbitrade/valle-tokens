@@ -2,7 +2,16 @@
 
 Lo que te queda de **Claude** y de **Codex**, junto al reloj de Windows.
 
-Pulsa el icono y verás cuánto llevas gastado de la sesión de 5 horas, de la semana y de los límites de cada modelo, con la hora a la que se reinicia cada uno. También los tokens de Claude Code que has gastado hoy y en los últimos 7 días en ese equipo. El icono enseña el porcentaje más alto en verde, naranja (desde el 70 %) o rojo (desde el 90 %), y avisa al pasar del 80 % y del 95 %.
+Pulsa el icono y verás cuánto llevas gastado de la sesión de 5 horas, de la semana y de los límites de cada modelo, con la hora a la que se reinicia cada uno. También los tokens de Claude Code que has gastado hoy y en los últimos 7 días en ese equipo. El icono enseña lo gastado del límite más alto (o, si lo eliges con el clic derecho, lo que te queda) con un código de color según lo que queda:
+
+| Color | Te queda |
+|---|---|
+| Verde (blanco en las barras) | más del 20 % |
+| Amarillo | 20 % o menos |
+| Naranja | 10 % o menos |
+| Rojo | 5 % o menos |
+
+Cada vez que un límite cambia de color te avisa con un globo. Los umbrales se pueden cambiar en `%APPDATA%\ValleTokens\config.txt` (`color.amarillo`, `color.naranja`, `color.rojo`, en % que queda).
 
 ## Instalar
 

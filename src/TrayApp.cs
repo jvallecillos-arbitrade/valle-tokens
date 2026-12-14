@@ -54,7 +54,7 @@ namespace ValleTokens
             if (mode == "novedades")
                 Balloon("Actualizado a la " + Log.Version, Changelog.All[0].Title + ". Pulsa el icono para ver tu uso.", false);
             else if (mode == "bienvenida")
-                Balloon("ValleTokens está junto al reloj", "Pulsa su icono para ver lo que te queda de Claude y de Codex.", false);
+                Balloon("ValleTokens está junto al reloj", "El número del icono es lo que llevas gastado de tu límite más alto. Púlsalo para ver el detalle.", false);
 
             // que Windows 11 enseñe el icono en la barra y no lo esconda en la flecha (solo la primera vez)
             Later(4000, TrayPromote.Run);
@@ -105,7 +105,13 @@ namespace ValleTokens
                 Settings.Save();
             });
             m.MenuItems.Add(miAutostart);
-            miAlerts = new MenuItem("Avisar al pasar del 80 % y del 95 %", (s, e) =>
+            var miUsed = new MenuItem("El icono muestra lo gastado (sube hasta 100)", (s, e) => SetIconMode(false));
+            var miLeft = new MenuItem("El icono muestra lo que te queda (baja hasta 0)", (s, e) => SetIconMode(true));
+            miUsed.RadioCheck = miLeft.RadioCheck = true;
+            m.MenuItems.Add(miUsed);
+            m.MenuItems.Add(miLeft);
+            m.Popup += (s, e) => { miLeft.Checked = IconShowsLeft; miUsed.Checked = !IconShowsLeft; };
+            miAlerts = new MenuItem("Avisar cuando un límite cambie de color", (s, e) =>
             {
                 Settings.SetBool("alerts", !Settings.GetBool("alerts", true));
                 Settings.Save();
@@ -224,10 +230,20 @@ namespace ValleTokens
             Alerts();
         }
 
+        static bool IconShowsLeft { get { return Settings.Get("icon.show", "gastado") == "queda"; } }
+
+        void SetIconMode(bool left)
+        {
+            Settings.Set("icon.show", left ? "queda" : "gastado");
+            Settings.Save();
+            SetIcon(Model.Claude == null || Model.Codex == null ? -1 : Math.Max(Model.Claude.Max, Model.Codex.Max));
+            icon.Text = Tip();
+        }
+
         void SetIcon(double max)
         {
             var old = currentIcon;
-            currentIcon = TrayIcon.Draw(max, SystemInformation.SmallIconSize.Width);
+            currentIcon = TrayIcon.Draw(max, SystemInformation.SmallIconSize.Width, IconShowsLeft);
             icon.Icon = currentIcon;
             if (old != null) old.Dispose();
         }
@@ -235,17 +251,18 @@ namespace ValleTokens
         // texto al pasar el ratón (Windows corta a 63 caracteres)
         string Tip()
         {
+            bool left = IconShowsLeft;
             var parts = new List<string>();
             foreach (var st in new[] { Model.Claude, Model.Codex })
             {
                 if (st == null || st.Limits.Count == 0) continue;
-                parts.Add(st.Name + " " + string.Join(" · ", st.Limits.Select(l => l.Short + " " + Math.Round(l.Percent) + "%")));
+                parts.Add(st.Name + " " + string.Join(" · ", st.Limits.Select(l => l.Short + " " + Math.Round(left ? Math.Max(0, 100 - l.Percent) : l.Percent) + "%")));
             }
-            string t = parts.Count == 0 ? "ValleTokens" : string.Join("\n", parts);
+            string t = parts.Count == 0 ? "ValleTokens" : (left ? "Te queda:" : "Gastado:") + "\n" + string.Join("\n", parts);
             return t.Length > 63 ? t.Substring(0, 62) + "…" : t;
         }
 
-        // un globo al pasar del 80 % y del 95 % de un límite (una vez por ventana)
+        // un globo cuando un límite pasa a amarillo, naranja o rojo (una vez por color y ventana)
         void Alerts()
         {
             if (!Settings.GetBool("alerts", true)) return;
@@ -257,7 +274,8 @@ namespace ValleTokens
                 if (st == null || st.Source != "api") continue;
                 foreach (var l in st.Limits)
                 {
-                    int th = l.Percent >= 95 ? 95 : l.Percent >= 80 ? 80 : 0;
+                    // un aviso cada vez que el límite cambia de color (amarillo, naranja, rojo)
+                    int th = Look.LevelOf(l.Percent);
                     if (th == 0) continue;
                     string key = st.Name + "/" + l.Short + "/" + (l.Resets.HasValue ? l.Resets.Value.ToString("yyyyMMddHH") : "") + "/" + th;
                     if (sent.Contains(key)) continue;
@@ -265,7 +283,7 @@ namespace ValleTokens
                     if (l.Percent > worst)
                     {
                         worst = l.Percent;
-                        title = st.Name + ": " + Look.Pct(l.Percent) + " de " + (l.Label == "Semana" ? "la semana" : l.Label.Substring(0, 1).ToLowerInvariant() + l.Label.Substring(1));
+                        title = st.Name + ": te queda el " + Look.Pct(Math.Max(0, 100 - l.Percent)) + " de " + (l.Label == "Semana" ? "la semana" : l.Label.Substring(0, 1).ToLowerInvariant() + l.Label.Substring(1));
                         text = l.Resets.HasValue ? Look.ResetText(l.Resets.Value) + "." : "Pulsa para ver el detalle.";
                     }
                 }
@@ -340,9 +358,10 @@ namespace ValleTokens
     // El icono junto al reloj: el porcentaje más alto, sobre verde, naranja o rojo
     static class TrayIcon
     {
-        public static Icon Draw(double pct, int size)
+        // pct = lo gastado del límite más alto; si left, el número es lo que queda (el color sigue a lo gastado)
+        public static Icon Draw(double pct, int size, bool left)
         {
-            using (var bmp = Bitmap_(pct, size))
+            using (var bmp = Bitmap_(pct, size, left))
             {
                 IntPtr h = bmp.GetHicon();
                 var ic = (Icon)Icon.FromHandle(h).Clone();
@@ -351,18 +370,23 @@ namespace ValleTokens
             }
         }
 
-        public static Bitmap Bitmap_(double pct, int size)
+        public static Bitmap Bitmap_(double pct, int size) { return Bitmap_(pct, size, false); }
+
+        public static Bitmap Bitmap_(double pct, int size, bool left)
         {
             var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                Color bg = pct < 0 ? Color.FromArgb(110, 110, 110) : pct >= 90 ? Color.FromArgb(214, 52, 44) : pct >= 70 ? Color.FromArgb(222, 130, 0) : Color.FromArgb(38, 130, 72);
+                int lv = Look.LevelOf(pct);
+                Color bg = pct < 0 ? Color.FromArgb(110, 110, 110) : lv == 3 ? Color.FromArgb(214, 52, 44) : lv == 2 ? Color.FromArgb(232, 120, 0) : lv == 1 ? Color.FromArgb(236, 196, 40) : Color.FromArgb(38, 130, 72);
+                Brush fg = lv == 1 ? Brushes.Black : Brushes.White; // sobre amarillo, el blanco no se lee
                 using (var b = new SolidBrush(bg))
                 using (var path = Look.Round(new RectangleF(0, 0, size, size), size * 0.24f))
                     g.FillPath(b, path);
-                string t = pct < 0 ? "–" : pct >= 99.5 ? "!" : ((int)Math.Round(pct)).ToString();
+                string t = pct < 0 ? "–" : left ? ((int)Math.Round(Math.Max(0, 100 - pct))).ToString() : pct >= 99.5 ? "!" : ((int)Math.Round(pct)).ToString();
+                if (t == "100") t = "99";
                 float em = size * (t.Length >= 2 ? 0.66f : 0.8f);
                 using (var gp = new GraphicsPath())
                 using (var ff = new FontFamily("Segoe UI"))
@@ -378,7 +402,7 @@ namespace ValleTokens
                         mx.Translate(-(bb.X + bb.Width / 2f), -(bb.Y + bb.Height / 2f));
                         gp.Transform(mx);
                     }
-                    g.FillPath(Brushes.White, gp);
+                    g.FillPath(fg, gp);
                 }
             }
             return bmp;

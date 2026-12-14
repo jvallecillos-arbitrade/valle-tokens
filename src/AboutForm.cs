@@ -18,6 +18,19 @@ namespace ValleTokens
         {
             new Entry
             {
+                Version = "1.0.1", Date = "14 de diciembre de 2026", Title = "Código de color y más claro lo que queda",
+                Items = new[]
+                {
+                    "Código de color según lo que te queda de cada límite: amarillo con el 20 % o menos, naranja con el 10 % y rojo con el 5 %. Se ve en las barras, en el porcentaje y en el icono.",
+                    "Avisa cada vez que un límite cambia de color.",
+                    "Cada límite dice «gastado» junto al porcentaje y, debajo, cuánto te queda.",
+                    "La hora de reinicio, más corta: «Se reinicia en 2 h 32 min (0:16)».",
+                    "Con el clic derecho en el icono puedes elegir si su número es lo gastado (sube hasta 100) o lo que te queda (baja hasta 0).",
+                    "Al pasar el ratón por el icono, el desglose dice si es lo gastado o lo que queda.",
+                }
+            },
+            new Entry
+            {
                 Version = "1.0.0", Date = "14 de diciembre de 2026", Title = "Primera versión",
                 Items = new[]
                 {

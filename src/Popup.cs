@@ -170,7 +170,24 @@ namespace ValleTokens
         static readonly Color HoverBg = Color.FromArgb(58, 58, 58);
         static readonly CultureInfo Es = new CultureInfo("es-ES");
 
-        public static Color Level(double p) { return p >= 90 ? Red : p >= 70 ? Orange : Bar; }
+        public static readonly Color Yellow = Color.FromArgb(242, 208, 75);
+
+        // Código de color según lo que QUEDA de un límite: 0 normal, 1 amarillo, 2 naranja, 3 rojo.
+        // Los umbrales (en % que queda) se pueden cambiar en config.txt: color.amarillo, color.naranja, color.rojo.
+        public static int LevelOf(double used)
+        {
+            if (used < 0) return 0;
+            double left = 100 - used;
+            if (left <= Settings.GetInt("color.rojo", 5)) return 3;
+            if (left <= Settings.GetInt("color.naranja", 10)) return 2;
+            if (left <= Settings.GetInt("color.amarillo", 20)) return 1;
+            return 0;
+        }
+
+        public static Color Level(double p)
+        {
+            switch (LevelOf(p)) { case 3: return Red; case 2: return Orange; case 1: return Yellow; default: return Bar; }
+        }
 
         public static int Render(Graphics g, Model m, int width, float s, List<Popup.Hit> hits, int hover, Action refresh, Action menu)
         {
@@ -195,17 +212,24 @@ namespace ValleTokens
                     y += S(30);
                     foreach (var l in st.Limits)
                     {
-                        TextRenderer.DrawText(g, l.Label, fLabel, new Rectangle(x, y, w - S(64), S(20)), Fg, flags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                        // «65 % gastado» a la derecha: el número en grande y la palabra en pequeño
                         var c = Level(l.Percent);
-                        TextRenderer.DrawText(g, Pct(l.Percent), fPct, new Rectangle(x, y, w, S(20)), l.Percent >= 70 ? c : Fg, flags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                        int usedW = TextRenderer.MeasureText(g, "gastado", fSmall, Size.Empty, flags).Width;
+                        TextRenderer.DrawText(g, "gastado", fSmall, new Rectangle(x, y + S(2), w, S(20)), Dim, flags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                        int pctRight = w - usedW - S(5);
+                        int pctW = TextRenderer.MeasureText(g, Pct(l.Percent), fPct, Size.Empty, flags).Width;
+                        TextRenderer.DrawText(g, Pct(l.Percent), fPct, new Rectangle(x, y, pctRight, S(20)), LevelOf(l.Percent) > 0 ? c : Fg, flags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                        TextRenderer.DrawText(g, l.Label, fLabel, new Rectangle(x, y, pctRight - pctW - S(8), S(20)), Fg, flags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
                         y += S(25);
                         DrawBar(g, new Rectangle(x, y, w, Math.Max(3, S(6))), l.Percent, c);
                         y += S(11);
+                        // debajo: cuándo se reinicia a la izquierda y lo que queda a la derecha
+                        string left = "Te queda el " + Pct(Math.Max(0, 100 - l.Percent));
+                        int leftW = TextRenderer.MeasureText(g, left, fSmall, Size.Empty, flags).Width;
+                        TextRenderer.DrawText(g, left, fSmall, new Rectangle(x, y, w, S(18)), Dim, flags | TextFormatFlags.Right);
                         if (l.Resets != null)
-                        {
-                            TextRenderer.DrawText(g, ResetText(l.Resets.Value), fSmall, new Rectangle(x, y, w, S(18)), Dim, flags | TextFormatFlags.EndEllipsis);
-                            y += S(18);
-                        }
+                            TextRenderer.DrawText(g, ResetText(l.Resets.Value, true), fSmall, new Rectangle(x, y, w - leftW - S(10), S(18)), Dim, flags | TextFormatFlags.EndEllipsis);
+                        y += S(18);
                         y += S(12);
                     }
                     if (!string.IsNullOrEmpty(st.Error))
@@ -356,6 +380,23 @@ namespace ValleTokens
 
         static readonly string[] Days = { "domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado" };
         static readonly string[] Months = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+
+        // versión corta para la ventana: «Se reinicia en 2 h 32 min (0:16)» o «Se reinicia el jueves, 10:00»
+        public static string ResetText(DateTime t, bool compact)
+        {
+            if (!compact) return ResetText(t);
+            var left = t - DateTime.Now;
+            if (left.TotalMinutes < 1) return "Se reinicia ahora";
+            if (left.TotalHours < 24)
+            {
+                int h = (int)left.TotalHours, mi = (int)Math.Ceiling(left.TotalMinutes - h * 60);
+                if (mi == 60) { h++; mi = 0; }
+                return "Se reinicia en " + (h > 0 ? h + " h" + (mi > 0 ? " " + mi + " min" : "") : mi + " min") + " (" + t.ToString("H:mm", Es) + ")";
+            }
+            int days = (int)(t.Date - DateTime.Now.Date).TotalDays;
+            string day = days == 1 ? "mañana" : days < 7 ? "el " + Days[(int)t.DayOfWeek] : "el " + t.Day + " " + Months[t.Month - 1];
+            return "Se reinicia " + day + ", " + t.ToString("H:mm", Es);
+        }
 
         public static string ResetText(DateTime t)
         {

@@ -17,8 +17,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCopyright("ValleTokens")]
 // sin esto, .NET usa el manejo antiguo de rutas y no admite las de más de 260 caracteres (\\?\)
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 namespace ValleTokens
 {
@@ -149,7 +149,7 @@ namespace ValleTokens
                     {
                         new Limit { Label = "Sesión de 5 horas", Short = "5h", Percent = 26, Resets = now.AddHours(3).AddMinutes(35) },
                         new Limit { Label = "Semana", Short = "sem", Percent = 64, Resets = now.Date.AddDays(5).AddHours(1) },
-                        new Limit { Label = "Fable esta semana", Short = "Fable", Percent = 73, Resets = now.Date.AddDays(5).AddHours(1) },
+                        new Limit { Label = "Fable esta semana", Short = "Fable", Percent = 85, Resets = now.Date.AddDays(5).AddHours(1) },
                     }
                 },
                 Codex = new ServiceState
@@ -158,7 +158,7 @@ namespace ValleTokens
                     Limits = new List<Limit>
                     {
                         new Limit { Label = "Sesión de 5 horas", Short = "5h", Percent = 93, Resets = now.AddMinutes(48) },
-                        new Limit { Label = "Semana", Short = "sem", Percent = 48, Resets = now.Date.AddDays(4).AddHours(10).AddMinutes(23) },
+                        new Limit { Label = "Semana", Short = "sem", Percent = 97, Resets = now.Date.AddDays(4).AddHours(10).AddMinutes(23) },
                     }
                 },
                 Tokens = new TokenTotals { Any = true, Today = 45200000, Week = 310000000 }
@@ -173,7 +173,7 @@ namespace ValleTokens
             Save(Render(sample, 1.25f), Path.Combine(dir, "ejemplo-sin-sesion.png"));
 
             // iconos junto al reloj, sobre barra oscura y clara
-            var values = new double[] { -1, 3, 26, 64, 75, 93, 100 };
+            var values = new double[] { -1, 3, 26, 64, 85, 93, 97 };
             var sizes = new[] { 16, 20, 24, 32 };
             using (var bmp = new Bitmap(values.Length * 40 + 10, sizes.Length * 2 * 40 + 10))
             using (var g = Graphics.FromImage(bmp))
