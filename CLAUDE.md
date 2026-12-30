@@ -68,7 +68,7 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 - Lo que no pasa por un hook se recoge de los avisos de Windows (`wpndatabase.db`, solo lectura): en Claude, los que llevan `tag=permission-`; en Codex, los `scenario="reminder"`.
 - Lo que comparten el icono y los hooks va en `%USERPROFILE%\.valletokens`, no en AppData: Claude y Codex son MSIX y sus procesos escriben ahí en una copia aparte.
 - Pruebas: pasar siempre `/permiso…` o `/terminada…` literales. Con otra orden el exe ofrece instalarse, y Git Bash convierte `/terminadas` en una ruta si no se pone `MSYS_NO_PATHCONV=1`.
-- `VALLETOKENS_PERMISOS=<carpeta>` cambia esa carpeta y lee los avisos de `<carpeta>\avisos.db`; con `CLAUDE_CONFIG_DIR` y `CODEX_HOME` no se tocan los ajustes reales. Con ella, además, `config.txt` y el registro van a `<carpeta>\datos` y lo que se abriría fuera (webs, sesiones) solo se apunta en `<carpeta>\abierto.txt`.
+- `VALLETOKENS_PERMISOS=<carpeta>` cambia esa carpeta y lee los avisos de `<carpeta>\avisos.db`; con `CLAUDE_CONFIG_DIR` y `CODEX_HOME` no se tocan los ajustes reales. Con ella, además, `config.txt` y el registro van a `<carpeta>\datos` y lo que se abriría fuera (webs, sesiones) solo se apunta en `<carpeta>\abierto.txt`. «Arrancar con Windows» no está aislado: es la misma clave del registro para todas las pruebas.
 
 ## Aviso de sesión terminada
 
@@ -111,6 +111,8 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 - `src/Log.cs`: registro (`%APPDATA%\ValleTokens\registro.txt`) y `Settings` (`config.txt`: `refresh.minutes`, `alerts`, `autostart`, `update.auto`, `update.lastCheck`, `tray.promoted2`).
 
 ## Notas
+
+- Para probar sin molestar a quien está delante, los programas se lanzan en un escritorio oculto de Windows (`CreateDesktop`) y se miran con `PrintWindow` y UI Automation. El programa de pruebas, sin consola (`/target:winexe`): si no, abre terminales en primer plano.
 
 - El antivirus del equipo de trabajo borra los `.ps1` creados en el proyecto: la compilación usa `.cmd`.
 - Otras apps parecidas que sirvieron de referencia: UsageTray (renovación con escritura de vuelta), limit-tray (esperas ante 429), majihanaya (historial de la app de escritorio de Claude).
