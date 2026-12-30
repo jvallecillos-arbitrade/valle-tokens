@@ -97,12 +97,12 @@ namespace ValleTokens
             var sub = new Label
             {
                 Text = "Lo que te queda de Claude y de Codex, junto al reloj.\r\n" +
-                       (Installer.RunningInstalled ? "Instalada en " + Installer.InstallDir : inst != "" ? "Tienes instalada la " + inst + " y esta es la " + Log.Version : "Sin instalar (se está usando desde " + Application.StartupPath + ")"),
+                       (Installer.RunningInstalled || inst == Log.Version ? "Instalada en " + Installer.InstallDir : inst != "" ? "Tienes instalada la " + inst + " y esta es la " + Log.Version : "Sin instalar (se está usando desde " + Application.StartupPath + ")"),
                 AutoSize = false, Location = new Point(22, 54), Size = new Size(480, 40), ForeColor = Color.FromArgb(170, 170, 170)
             };
             var notes = new TextBox
             {
-                Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
+                Multiline = true, ReadOnly = true, TabStop = false, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
                 BackColor = Color.FromArgb(44, 44, 44), ForeColor = Color.FromArgb(235, 235, 235),
                 Location = new Point(22, 100), Size = new Size(476, 250), Text = Notes()
             };
