@@ -17,13 +17,13 @@ namespace ValleTokens
 
         readonly Peticion p;
         readonly Respuesta r = new Respuesta();
-        readonly List<KeyValuePair<Pregunta, List<ToggleButton>>> grupos = new List<KeyValuePair<Pregunta, List<ToggleButton>>>();
+        readonly List<ToggleButton> opciones = new List<ToggleButton>();
+        readonly ScrollViewer marco = new ScrollViewer();
         StackPanel cuerpo;
         Button cabecera;
-        FrameworkElement plegar;
+        FrameworkElement textos, abrir;
         ToggleButton recordar;
         TextBlock falta;
-        bool plegadaPorMi, plegadaPorSitio;
         int altoAbierta;
 
         public static Respuesta Mostrar(Peticion p)
@@ -49,24 +49,30 @@ namespace ValleTokens
         {
             var raiz = new StackPanel();
             raiz.Children.Add(Cabecera());
-            cuerpo = new StackPanel();
+            var medio = new StackPanel();
             var g = new Grupo(FilaSesion(), p.Detalle.Trim() == "" ? null : Bloque(), FilaRecordar());
-            if (!g.Vacio) cuerpo.Children.Add(g);
-            foreach (var q in p.Preguntas) BloquePregunta(q);
+            if (!g.Vacio) medio.Children.Add(g);
+            if (p.Pregunta != null) Opciones(medio);
+            marco.Content = medio;
+            Lista.BarraAlMargen(marco, medio);
+            cuerpo = new StackPanel();
+            cuerpo.Children.Add(marco);
 
-            falta = Lista.Texto(p.Preguntas.Count > 1 ? "Elige una opción en cada pregunta" : "Elige una opción", 14, "Mal", FontWeights.SemiBold);
+            falta = Lista.Texto("Elige una opción", 14, "Mal", FontWeights.SemiBold);
             falta.Margin = new Thickness(16, 12, 16, 0); falta.Visibility = Visibility.Collapsed;
             cuerpo.Children.Add(falta);
 
-            var si = Boton(p.TextoSi, true, Aceptar);
-            si.Margin = new Thickness(0, 12, 0, 0);
-            cuerpo.Children.Add(si);
-            if (p.TextoNo != null) cuerpo.Children.Add(Boton(p.TextoNo, false, () => Contestar(Decision.No)));
+            var botones = new List<Button>();
+            if (p.TextoSi != null) botones.Add(Boton(p.TextoSi, true, Aceptar));
+            if (p.TextoNo != null) botones.Add(Boton(p.TextoNo, false, () => Contestar(p.SoloAviso ? Decision.Ninguna : Decision.No)));
+            if (botones.Count > 0) botones[0].Margin = new Thickness(0, 12, 0, 0);
+            foreach (var b in botones) cuerpo.Children.Add(b);
             raiz.Children.Add(cuerpo);
+            Plegar(false);
             return raiz;
         }
 
-        // Quién pide y qué. Pulsarla pliega y despliega, por si tapa algo; la flecha sale al pasar el ratón.
+        // Quién pide y qué, y la forma de quitarla sin contestar. Plegada, pulsarla la abre.
         UIElement Cabecera()
         {
             var g = new Grid();
@@ -78,34 +84,37 @@ namespace ValleTokens
             figura.HorizontalAlignment = HorizontalAlignment.Left; figura.VerticalAlignment = VerticalAlignment.Center;
             g.Children.Add(figura);
             string que = p.Descripcion.Trim();
-            var t = Lista.Pila(Lista.Texto(p.Titulo, 17, "Tinta", FontWeights.SemiBold), que == "" ? null : Lista.Pequeno(que.Length <= 300 ? que : que.Substring(0, 300) + "…"));
-            Grid.SetColumn(t, 1);
-            g.Children.Add(t);
-
-            plegar = Lista.Trazo("M5,12.5 L10,7.5 L15,12.5", 20, 1.75, "Suave");
-            plegar.RenderTransformOrigin = new Point(0.5, 0.5);
-            var fondo = new Border { Child = plegar, Padding = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 0, -6, 0), Opacity = 0 };
-            fondo.SetResourceReference(Border.BackgroundProperty, "Pulsado");
-            Grid.SetColumn(fondo, 1);
-            g.Children.Add(fondo);
+            textos = (FrameworkElement)Lista.Pila(Lista.Texto(p.Titulo, 17, "Tinta", FontWeights.SemiBold), que == "" ? null : Lista.Pequeno(que.Length <= 300 || p.Pregunta != null ? que : que.Substring(0, 300) + "…"));
+            Grid.SetColumn(textos, 1);
+            g.Children.Add(textos);
 
             cabecera = new Button { Style = Lista.Estilo("Cabecera"), Content = g };
-            cabecera.MouseEnter += (s, e) => fondo.Opacity = 1;
-            cabecera.MouseLeave += (s, e) => fondo.Opacity = cuerpo.Visibility == Visibility.Visible ? 0 : 1;
-            cabecera.Click += (s, e) => { if (!Quieta) return; plegadaPorMi = cuerpo.Visibility == Visibility.Visible; plegadaPorSitio = false; Plegar(plegadaPorMi); };
+            cabecera.Click += (s, e) => { if (Quieta) { PonerPrimera(); Plegar(false); } };
             AutomationProperties.SetName(cabecera, p.Titulo);
-            return cabecera;
+
+            var quitar = new Button { Style = Lista.Estilo("Icono"), Content = Lista.Trazo("M5.5,5.5 L14.5,14.5 M14.5,5.5 L5.5,14.5", 20, 1.75, "Suave") };
+            quitar.Click += (s, e) => { if (Quieta) Contestar(Decision.Ninguna); };
+            quitar.ToolTip = p.AbrirCierra ? "Quitar. Te lo preguntará " + p.Nombre : "Quitar. Te sigue esperando en " + p.Nombre;
+            AutomationProperties.SetName(quitar, "Quitar");
+            abrir = Lista.Trazo("M5,7.5 L10,12.5 L15,7.5", 20, 1.75, "Suave");
+            abrir.IsHitTestVisible = false;
+            var derecha = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 0, 0) };
+            derecha.Children.Add(abrir); derecha.Children.Add(quitar);
+            var todo = new Grid();
+            todo.Children.Add(cabecera); todo.Children.Add(derecha);
+            return todo;
         }
 
         // De qué sesión viene: su título o, si no tiene, la carpeta. Lleva a ella.
         UIElement FilaSesion()
         {
             string cual = p.Conversacion != "" ? p.Conversacion : string.Join("\\", p.Carpeta.Replace('/', '\\').TrimEnd('\\').Split('\\').Reverse().Take(2).Reverse());
-            if (cual == "" && p.TextoAbrir == null) return null;
+            bool abre = p.TextoAbrir != null && !p.SoloAviso;       // si solo avisa, para ir está el botón
+            if (cual == "" && !abre) return null;
             if (cual == "") cual = p.Nombre;
             string ayuda = string.Join("\n", new[] { p.TextoAbrir, cual, p.Carpeta }.Where(x => !string.IsNullOrEmpty(x)).Distinct());
             FrameworkElement f;
-            if (p.TextoAbrir == null) f = Lista.Fila(Lista.Linea(Lista.Normal("Sesión"), Lista.Valor(cual)));
+            if (!abre) f = Lista.Fila(Lista.Linea(Lista.Normal("Sesión"), Lista.Valor(cual)));
             else
             {
                 f = Lista.Ir("Sesión", cual, () =>
@@ -162,41 +171,33 @@ namespace ValleTokens
             return recordar = Lista.Interruptor("No volver a preguntar", p.Regla, false, null);
         }
 
-        void BloquePregunta(Pregunta q)
+        void Opciones(StackPanel donde)
         {
-            bool primera = cuerpo.Children.Count == 0;
-            if (p.Preguntas.Count > 1 || q.Varias)
+            if (p.Pregunta.Varias) donde.Children.Add(Lista.Rotulo("Puedes elegir varias", null, donde.Children.Count == 0));
+            foreach (var o in p.Pregunta.Opciones)
             {
-                string t = p.Preguntas.Count > 1 ? Traductor.Visible(q.Texto) : "Puedes elegir varias";
-                if (p.Preguntas.Count > 1 && q.Varias) t += " Puedes elegir varias.";
-                cuerpo.Children.Add(Lista.Rotulo(t, null, primera));
-                primera = true;
-            }
-            var botones = new List<ToggleButton>();
-            string grupo = Guid.NewGuid().ToString("N");
-            foreach (var o in q.Opciones)
-            {
-                ToggleButton b = q.Varias ? (ToggleButton)new CheckBox() : new RadioButton { GroupName = grupo };
+                ToggleButton b = p.Pregunta.Varias ? (ToggleButton)new CheckBox() : new RadioButton { GroupName = "opciones" };
                 b.Style = Lista.Estilo("Opcion"); b.Tag = o.Etiqueta;
-                if (q.Varias) b.Uid = "varias";     // cuadro en vez de círculo
-                b.Content = Lista.Pila(Lista.Normal(Traductor.Visible(o.Etiqueta)), o.Descripcion == "" ? null : Lista.Pequeno(Traductor.Visible(o.Descripcion)));
+                if (p.Pregunta.Varias) b.Uid = "varias";     // cuadro en vez de círculo
+                string t = Traductor.Visible(o.Etiqueta).Replace("(Recommended)", "(recomendada)");
+                b.Content = Lista.Pila(Lista.Normal(t), o.Descripcion == "" ? null : Lista.Pequeno(Traductor.Visible(o.Descripcion)));
                 b.Checked += (s, e) => falta.Visibility = Visibility.Collapsed;
                 AutomationProperties.SetName(b, o.Etiqueta);
-                botones.Add(b);
+                opciones.Add(b);
             }
-            grupos.Add(new KeyValuePair<Pregunta, List<ToggleButton>>(q, botones));
-            cuerpo.Children.Add(new Grupo(botones.ToArray()) { Margin = new Thickness(0, primera ? 0 : 12, 0, 0) });
+            donde.Children.Add(new Grupo(opciones.ToArray()) { Margin = new Thickness(0, p.Pregunta.Varias || donde.Children.Count == 0 ? 0 : 12, 0, 0) });
         }
 
         Button Boton(string texto, bool principal, Action hacer) { return Lista.Orden(texto, principal, () => { if (Quieta) hacer(); }); }
 
         void Aceptar()
         {
-            foreach (var g in grupos)
+            if (p.SoloAviso) { p.Abrir(); Contestar(Decision.Ninguna); return; }     // se contesta allí
+            if (p.Pregunta != null)
             {
-                var marcadas = g.Value.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToArray();
-                if (marcadas.Length == 0) { falta.Visibility = Visibility.Visible; r.Contestado.Clear(); return; }
-                r.Contestado[g.Key.Texto] = string.Join(", ", marcadas);
+                var marcadas = opciones.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToArray();
+                if (marcadas.Length == 0) { falta.Visibility = Visibility.Visible; return; }
+                r.Contestado[p.Pregunta.Texto] = string.Join(", ", marcadas);
             }
             r.Recordar = recordar != null && recordar.IsChecked == true;
             Contestar(Decision.Si);
@@ -209,8 +210,9 @@ namespace ValleTokens
         void Plegar(bool si)
         {
             cuerpo.Visibility = si ? Visibility.Collapsed : Visibility.Visible;
-            plegar.RenderTransform = new RotateTransform(si ? 180 : 0);
-            ((UIElement)plegar.Parent).Opacity = si || cabecera.IsMouseOver ? 1 : 0;
+            abrir.Visibility = si ? Visibility.Visible : Visibility.Collapsed;
+            cabecera.IsHitTestVisible = cabecera.Focusable = si;
+            textos.Margin = new Thickness(0, 0, si ? 60 : 36, 0);
             UpdateLayout();
             NoTocar();
         }
@@ -224,9 +226,15 @@ namespace ValleTokens
         protected override void Ajustar(int y, int alto, int limite, int delante)
         {
             bool abierta = cuerpo.Visibility == Visibility.Visible;
+            // Nunca más alta que la pantalla: lo de en medio se desplaza y los botones quedan siempre a la vista
+            if (abierta)
+            {
+                double fijo = cabecera.DesiredSize.Height + cuerpo.Children.Cast<UIElement>().Where(x => x != marco).Sum(x => x.DesiredSize.Height) + 2 * Lista.Margen;
+                marco.MaxHeight = Math.Max(120, (limite - Win.ZonaPrincipal().Top) / Escala - 8 - fijo);
+            }
             if (abierta) altoAbierta = alto;
-            if (abierta && delante > 0 && y + alto > limite) { plegadaPorSitio = true; Plegar(true); }
-            else if (!abierta && plegadaPorSitio && !plegadaPorMi && y + altoAbierta <= limite) { plegadaPorSitio = false; Plegar(false); }
+            if (abierta && delante > 0 && y + alto > limite) Plegar(true);
+            else if (!abierta && (delante == 0 || y + altoAbierta <= limite)) Plegar(false);
         }
     }
 }

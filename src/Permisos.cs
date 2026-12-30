@@ -143,7 +143,8 @@ namespace ValleTokens
         public string TextoAbrir;       // lo que hace la fila de la sesión; null = no se puede abrir
         public bool AbrirCierra;        // en Codex, abrir la app cede la decisión a su propio aviso
         public string Regla;            // lo que dejaría de preguntar, si se marca la casilla
-        public List<Pregunta> Preguntas = new List<Pregunta>();
+        public Pregunta Pregunta;       // la que hace Claude, si es una sola
+        public bool SoloAviso;          // no se contesta aquí: lleva a la aplicación
         public Func<bool> SigueViva;    // null = hasta que se conteste
         public string Nombre { get { return App == "codex" ? "Codex" : "Claude"; } }
         public const string AumidCodex = "OpenAI.Codex_2p2nqsd0c76g0!App", AumidClaude = "Claude_pzs8sxrjxfjjc!Claude";
@@ -197,7 +198,9 @@ namespace ValleTokens
             var p = Traductor.Traducir(app, d);
             Registro.Anotar(app, sesion, "abre", herramienta);
             var padres = new Padres();
-            p.SigueViva = padres.Vivos;
+            // En Codex pregunta antes la burbuja: allí no hay nada que contestar mientras tanto
+            var seguimiento = app == "claude" ? new Seguimiento(d) : null;
+            p.SigueViva = () => padres.Vivos() && (seguimiento == null || !seguimiento.Contestada());
             p.Enlace = Peticion.EnlaceA(app, sesion);
             p.Conversacion = Terminadas.Titulo(app, sesion, Json.Texto(d, "transcript_path"));
             var r2 = Burbuja.Mostrar(p);
@@ -305,15 +308,27 @@ namespace ValleTokens
 
             if (h == "AskUserQuestion")
             {
-                p.Titulo = "Claude te pregunta"; p.Descripcion = ""; p.TextoSi = "Responder"; p.TextoNo = null;
-                foreach (var q in Json.Lista(e, "questions"))
+                // Una se contesta en la burbuja. Varias no caben bien: solo avisa, y se contestan en Claude.
+                var todas = Json.Lista(e, "questions").ToList();
+                p.Titulo = "Claude te pregunta"; p.Descripcion = "";
+                if (todas.Count == 1 && Json.Lista(todas[0], "options").Any())
                 {
-                    var n = new Pregunta { Texto = Json.Texto(q, "question"), Varias = J.Bool(q, "multiSelect") };
-                    foreach (var o in Json.Lista(q, "options"))
-                        n.Opciones.Add(new Opcion { Etiqueta = Json.Texto(o, "label"), Descripcion = Json.Texto(o, "description") });
-                    p.Preguntas.Add(n);
+                    p.Pregunta = new Pregunta { Texto = Json.Texto(todas[0], "question"), Varias = J.Bool(todas[0], "multiSelect") };
+                    foreach (var o in Json.Lista(todas[0], "options"))
+                        p.Pregunta.Opciones.Add(new Opcion { Etiqueta = Json.Texto(o, "label"), Descripcion = Json.Texto(o, "description") });
+                    p.TextoSi = "Responder"; p.TextoNo = null;
+                    // Lo que se pregunta, de título; lo que lo explica, debajo
+                    string t = p.Pregunta.Texto.Trim();
+                    var m = Regex.Match(t, @"^([^¿]*[.:!?»\n])\s*(¿.*)$", RegexOptions.Singleline);
+                    if (m.Success) { p.Titulo = m.Groups[2].Value; p.Descripcion = m.Groups[1].Value; }
+                    else if (t.Length <= 120) p.Titulo = t;
+                    else p.Descripcion = t;
                 }
-                if (p.Preguntas.Count == 1) { p.Titulo = p.Preguntas[0].Texto; }
+                else
+                {
+                    p.SoloAviso = true; p.TextoSi = p.TextoAbrir; p.TextoNo = null;
+                    if (todas.Count > 1) p.Descripcion = todas.Count + " preguntas";
+                }
             }
             else if (h == "ExitPlanMode")
             {
@@ -340,9 +355,9 @@ namespace ValleTokens
             else { p.Titulo = "¿Usar " + h + "?"; p.Detalle = Json.Legible(e); }
 
             // Una petición que no se sepa resumir se enseña entera: nunca un «Permitir» a ciegas.
-            if (p.Preguntas.Count == 0 && p.Detalle.Trim() == "") p.Detalle = e.Count > 0 ? Json.Legible(e) : h;
+            if (h != "AskUserQuestion" && p.Detalle.Trim() == "") p.Detalle = e.Count > 0 ? Json.Legible(e) : h;
 
-            if (app == "claude" && p.Preguntas.Count == 0 && h != "ExitPlanMode") p.Regla = TextoRegla(ReglasOfrecidas(d));
+            if (app == "claude" && h != "AskUserQuestion" && h != "ExitPlanMode") p.Regla = TextoRegla(ReglasOfrecidas(d));
             p.Titulo = Visible(p.Titulo); p.Descripcion = Visible(p.Descripcion); p.Detalle = Visible(p.Detalle);
             return p;
         }

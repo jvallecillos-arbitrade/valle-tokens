@@ -16,7 +16,7 @@ namespace ValleTokens
     {
         const int Separacion = 8, MargenDerecho = 16, MargenArriba = 72, EsperaClicMs = 500;
 
-        readonly long orden;
+        long orden;
         IntPtr hwnd;
         DateTime quietaDesde = DateTime.MaxValue;
         int vueltas;
@@ -42,6 +42,13 @@ namespace ValleTokens
                 Win.PrepararVentana(hwnd, orden, app);
             };
             Loaded += (s, e) => { Colocar(); Reloj(); if (Content is FrameworkElement) Lista.Entrar((FrameworkElement)Content, 32, 0, 260); };
+        }
+
+        // Pasa a ser la de arriba: las demás se corren hacia abajo
+        protected void PonerPrimera()
+        {
+            orden = Math.Min(orden, Win.Burbujas().Min(b => b.Value) - 1);
+            Win.CambiarOrden(hwnd, orden);
         }
 
         // Si la burbuja acaba de salir o de moverse, ese clic iba para otra cosa: se ignora.
@@ -131,6 +138,8 @@ namespace ValleTokens
             const int NoActivar = 0x08000000, SinAltTab = 0x80;     // no roba el teclado ni sale en Alt+Tab
             SetWindowLongPtr(h, -20, new IntPtr(GetWindowLongPtr(h, -20).ToInt64() | NoActivar | SinAltTab));
         }
+
+        public static void CambiarOrden(IntPtr h, long orden) { SetProp(h, Marca, new IntPtr(orden)); }
 
         public static List<KeyValuePair<IntPtr, long>> Burbujas()
         {

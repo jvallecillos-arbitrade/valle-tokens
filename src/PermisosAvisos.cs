@@ -55,7 +55,7 @@ namespace ValleTokens
             {
                 App = a[1], Titulo = (a[1] == "codex" ? "Codex" : "Claude") + " espera tu respuesta",
                 Descripcion = Traductor.Visible((DeB64(a[3]) + "\n" + DeB64(a[4])).Trim()),
-                TextoSi = "Abrir " + (a[1] == "codex" ? "Codex" : "Claude"), TextoNo = "Cerrar",
+                TextoSi = "Abrir " + (a[1] == "codex" ? "Codex" : "Claude"), TextoNo = null,
                 Enlace = a.Length > 5 ? Peticion.EnlaceA(a[1], DeB64(a[5])) : null
             };
             // Cuando la aplicación retira su propio aviso es que ya está contestado.
