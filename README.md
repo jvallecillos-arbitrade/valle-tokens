@@ -4,13 +4,15 @@ Lo que te queda de **Claude** y de **Codex**, junto al reloj de Windows. Y sus p
 
 Hay un icono por programa: el bichito es Claude y el otro es Codex. La barra de debajo es lo que te queda del límite más apurado. Se pone naranja cuando queda el 20 % o menos y roja con el 5 %. Un punto rojo dice que ese programa espera tu respuesta.
 
-Pulsa cualquiera de los dos y verás lo que te queda de la sesión de 5 horas, de la semana y de los límites de cada modelo, con la hora a la que se reinicia cada uno. En **Más** están los avisos, los tokens de Claude Code gastados hoy y en 7 días en ese equipo, y las novedades. La ventana sale en claro o en oscuro, como tu Windows.
+Pulsa cualquiera de los dos y verás lo que te queda de la sesión de 5 horas, de la semana y de los límites de cada modelo, con la hora a la que se reinicia cada uno. En **Más** están los avisos, los tokens de Claude Code gastados hoy y en 7 días en ese equipo, y las novedades. Todo sale en oscuro; con «Modo oscuro» lo pones en claro.
 
 Cuando a un límite le queda poco (20, 10 y 5 %) te avisa con un globo. Los umbrales se pueden cambiar en `%APPDATA%\ValleTokens\config.txt` (`color.amarillo`, `color.naranja`, `color.rojo`, en % que queda).
 
 ## Permisos y avisos en una burbuja fija
 
-Cuando Claude Code o Codex necesitan tu permiso, sale una burbuja a la derecha con la orden completa y se queda hasta que eliges **Permitir** o **Denegar**. La fila «Sesión» te lleva a la conversación. También sirve para contestar las preguntas de Claude y aprobar sus planes. Nunca decide sola: si algo falla, la aplicación pregunta en su ventana, como siempre.
+Cuando Claude Code o Codex necesitan tu permiso, sale una burbuja a la derecha con la orden completa y se queda hasta que eliges **Permitir** o **Denegar**. La fila «Sesión» te lleva a la conversación. También sirve para contestar las preguntas de Claude y aprobar sus planes; si hace varias a la vez, la burbuja solo avisa y te lleva a la sesión. Nunca decide sola: si algo falla, la aplicación pregunta en su ventana, como siempre.
+
+Con la **×** quitas la burbuja sin contestar: la pregunta sigue en Claude o en Codex. Si contestas en la ventana de Claude, la burbuja se quita sola.
 
 Cuando una sesión termina, o se para por un error, sale un aviso con su título y cómo acaba su respuesta. Se queda hasta que entras en la sesión, le escribes algo o lo quitas. Si Claude tiene agentes trabajando, espera a que acaben.
 
@@ -18,6 +20,7 @@ Cada burbuja lleva el bichito de Claude o el icono de Codex, animado, para saber
 
 Las dos cosas vienen desactivadas. Actívalas en **Más**: «Permisos» y «Sesiones terminadas». Con «Probar los avisos» ves cómo son. Codex pide además confiar en ellas una vez: en sus ajustes, abre **Hooks** y pulsa **Confiar** en cada una.
 
+- Si te salen también los avisos propios de Claude o de Codex, apágalos en sus ajustes: las burbujas no dependen de ellos. La excepción son unos pocos permisos, como los del navegador en Codex, que solo llegan por esos avisos.
 - Si en Codex usas la revisión automática, la burbuja no sale: decide su revisor.
 - Algunos permisos de Codex (los del navegador, por ejemplo) no se pueden contestar desde fuera. Para esos sale una burbuja fija con el botón «Abrir Codex».
 

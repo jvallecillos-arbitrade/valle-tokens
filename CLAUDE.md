@@ -44,8 +44,8 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 
 ## Diseño («Lista»)
 
-- Elegido por Pascual entre varios bocetos. Todo sale de `src/Lista.cs`: una tarjeta de 360 de ancho con filas blancas agrupadas (`Grupo`), separadores **de lado a lado**, un solo botón principal por ventana y botones siempre del ancho de la tarjeta. No poner medidas ni colores sueltos en las ventanas: van en `Tema` y `Lista`.
-- Claro u oscuro según Windows: las ventanas siguen `AppsUseLightTheme` y los iconos del reloj `SystemUsesLightTheme` (la barra de tareas puede ir al revés que las aplicaciones).
+- Elegido por Pascual entre varios bocetos. Todo sale de `src/Lista.cs`: una tarjeta de 300 de ancho con filas agrupadas (`Grupo`), separadores **de lado a lado**, un solo botón principal por ventana y botones siempre del ancho de la tarjeta. No poner medidas ni colores sueltos en las ventanas: van en `Tema` y `Lista`.
+- Oscuro de serie; en claro si existe `<carpeta>\claro` («Modo oscuro» en «Más»). Va en la carpeta común porque las burbujas, lanzadas por Claude y Codex, no ven el AppData de verdad. Los iconos del reloj siguen la barra de tareas (`SystemUsesLightTheme`): si no, no se verían.
 - Sin explicaciones en pantalla: lo que no hace falta para entender o decidir va en el texto que sale al pasar el ratón (`ToolTip`) o no va.
 - El color solo avisa: naranja (`Poco`) y rojo (`Mal`). Lo demás es tinta y grises; el único color de adorno es el bichito.
 - Todas las ventanas son transparentes (`AllowsTransparency`) con su propia sombra: al colocarlas hay que descontar `Lista.Sombra`.
@@ -55,12 +55,15 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 - Claude Code y Codex lanzan `ValleTokens.exe /permiso claude|codex` como hook `PermissionRequest`: la petición entra por la entrada estándar y la respuesta sale por la salida. Cada burbuja es su propio proceso (WPF) y se apilan por orden de llegada con una propiedad de ventana (`BurbujaPermisosOrden`).
 - **Regla de seguridad:** nunca decide sola. Ante cualquier fallo sale con código 0 y sin escribir nada, y la aplicación pregunta en su ventana. No cambiar esto.
 - Se aparta sin contestar si está en pausa, si es una sesión de Claude sin nadie delante (`claude -p`, `CLAUDE_CODE_SESSION_ATTENDED=0`) o si Codex usa su revisor automático (`approvals_reviewer` del último `turn_context` de la conversación).
-- En Claude, la burbuja y su ventana preguntan a la vez y vale lo primero. En Codex pregunta antes la burbuja; su ventana solo si se pulsa la fila de la sesión. A Codex no se le puede devolver `updatedInput` ni `updatedPermissions`: rechaza la respuesta.
+- En Claude, la burbuja y su ventana preguntan a la vez y vale lo primero. Claude no cierra el hook si se contesta en su ventana: lo descubre `PermisosSeguimiento.cs` mirando la conversación (`call-started` o el `tool_result` de esa llamada) y la burbuja se quita sin contestar. Si algo no se puede leer, se queda. En Codex pregunta antes la burbuja; su ventana solo si se pulsa la fila de la sesión. A Codex no se le puede devolver `updatedInput` ni `updatedPermissions`: rechaza la respuesta.
+- Con la × se quita sin contestar: en Claude la pregunta sigue en su ventana y Codex la hace en la suya.
+- Una sola pregunta de Claude se contesta en la burbuja; varias a la vez son solo un aviso que lleva a la sesión.
+- Ninguna burbuja es más alta que la pantalla: lo de en medio se desplaza y los botones quedan siempre a la vista. Si no caben todas, las últimas se pliegan; al pulsar una plegada pasa a ser la primera.
 - «Más» pone y quita los hooks (`Conexion.Poner(permisos, terminadas)`) en `~\.claude\settings.json` y `~\.codex\hooks.json`, con copia `.antes-de-valletokens`. Codex exige confiar en cada hook desde sus ajustes, y otra vez si cambia la orden. Codex la pasa por PowerShell: con espacios en la ruta va como `& '…'`.
 - Lo que no pasa por un hook se recoge de los avisos de Windows (`wpndatabase.db`, solo lectura): en Claude, los que llevan `tag=permission-`; en Codex, los `scenario="reminder"`.
 - Lo que comparten el icono y los hooks va en `%USERPROFILE%\.valletokens`, no en AppData: Claude y Codex son MSIX y sus procesos escriben ahí en una copia aparte.
 - Pruebas: pasar siempre `/permiso…` o `/terminada…` literales. Con otra orden el exe ofrece instalarse, y Git Bash convierte `/terminadas` en una ruta si no se pone `MSYS_NO_PATHCONV=1`.
-- `VALLETOKENS_PERMISOS=<carpeta>` cambia esa carpeta y lee los avisos de `<carpeta>\avisos.db`; con `CLAUDE_CONFIG_DIR` y `CODEX_HOME` no se tocan los ajustes reales.
+- `VALLETOKENS_PERMISOS=<carpeta>` cambia esa carpeta y lee los avisos de `<carpeta>\avisos.db`; con `CLAUDE_CONFIG_DIR` y `CODEX_HOME` no se tocan los ajustes reales. Con ella, además, `config.txt` y el registro van a `<carpeta>\datos` y lo que se abriría fuera (webs, sesiones) solo se apunta en `<carpeta>\abierto.txt`.
 
 ## Aviso de sesión terminada
 
@@ -98,7 +101,7 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 - `src/Popup.cs`: la ventana del uso (WPF, dentro del bucle de WinForms del icono), con tres páginas: Uso, Más y Novedades. Ocupa todo el alto de la pantalla en transparente, con la tarjeta pegada al reloj, para poder crecer sin moverse. Solo se repinta si cambia lo que enseña. Se cierra al perder el foco o con Esc; F5 actualiza.
 - `src/Look.cs`: textos y niveles (`LevelOf`, horas, porcentajes). `src/Changelog.cs`: las novedades.
 - `src/Lista.cs`: el diseño (ver «Diseño»). `src/Flotante.cs`: lo común de las burbujas (colocación, medio segundo sin aceptar clics al salir o moverse). `src/Figuras.cs`: el bichito de Claude (dibujado por puntos, igual que en Claude Code) y el icono de Codex (el de la app instalada; si es de un solo color se tiñe), con sus gestos. `src/Terminadas.cs`: el aviso de sesión terminada.
-- `src/Permisos.cs` (hook y lectura de peticiones), `src/PermisosBurbuja.cs` (la ventana), `src/PermisosAvisos.cs` (avisos de Windows) y `src/PermisosConexion.cs` (hooks en los ajustes).
+- `src/Permisos.cs` (hook y lectura de peticiones), `src/PermisosBurbuja.cs` (la ventana), `src/PermisosSeguimiento.cs` (si ya se ha contestado en Claude), `src/PermisosAvisos.cs` (avisos de Windows) y `src/PermisosConexion.cs` (hooks en los ajustes).
 - `src/Installer.cs`, `src/Updater.cs`: instalación y actualizaciones.
 - `src/Log.cs`: registro (`%APPDATA%\ValleTokens\registro.txt`) y `Settings` (`config.txt`: `refresh.minutes`, `alerts`, `autostart`, `update.auto`, `update.lastCheck`, `tray.promoted2`).
 
