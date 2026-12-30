@@ -38,7 +38,7 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 - **Codex** (`CodexSource`): `%USERPROFILE%\.codex\auth.json` (o `CODEX_HOME`), `tokens.access_token` y `tokens.account_id`. `GET https://chatgpt.com/backend-api/wham/usage` con `Authorization: Bearer` y `ChatGPT-Account-Id`. Respuesta: `plan_type`, `rate_limit.primary_window` / `secondary_window` (`used_percent`, `limit_window_seconds` 18000 = 5 h, 604800 = semana, `reset_at` en s), `additional_rate_limits`. La sesión la renueva Codex al usarse; si caduca (401) se pide abrir Codex. Las sesiones de Codex ya no se guardan como `.jsonl` sino en sqlite, así que no se leen.
 - **Tokens de Claude Code** (`ClaudeTokens`): suma `input_tokens + output_tokens + cache_creation_input_tokens + cache_read_input_tokens` de las líneas `"type":"assistant"` de `%USERPROFILE%\.claude\projects\**\*.jsonl` modificados en los últimos 7 días, sin repetir `message.id + requestId`. Los totales se toman del principio del bloque `usage` (después vienen `iterations` con objetos anidados). Cada archivo se cachea por tamaño y fecha: la primera lectura tarda unos segundos, las siguientes milisegundos.
 
-**Privacidad:** los tokens de sesión solo se leen en este equipo y solo se mandan al dominio oficial de cada servicio (y el de renovación, a Anthropic). Nunca se apuntan en el registro. A GitHub solo se pregunta por la última versión, con User-Agent `ValleTokens/<versión>`.
+**Privacidad:** los tokens de sesión solo se leen en este equipo y solo se mandan al dominio oficial de cada servicio (y el de renovación, a Anthropic). Nunca se apuntan en el registro. A GitHub y a The Reset Index solo se les pide información pública, con User-Agent `ValleTokens/<versión>`.
 
 ## Permisos en una burbuja
 
@@ -60,6 +60,15 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 - El título sale de `custom-title` / `ai-title` en la transcripción de Claude y de `session_index.jsonl` en Codex; si no hay, el nombre de la carpeta.
 - Para abrir la sesión: `claude://code/continue?session=local_<id>` y `codex://threads/<id>`. Ninguno está documentado.
 - Se coloca siempre por debajo de los permisos y, si no cabe, espera escondida.
+
+## Reinicios extra
+
+- `src/Reinicios.cs` lee `https://theresetcompany.ai/api/v1/resets.json` (gratis y sin clave; condiciones en `/api`). Desactivado de serie (`resets` en `config.txt`).
+- **Condiciones de uso, no quitarlas:** citar «Datos de The Reset Index» con enlace (va en el pie de la ventana), respetar `check_again_after`, mandar `If-None-Match`, no añadir `?` a la dirección y no presentar `estimate` como una promesa («Quizá haya otro»).
+- `last.type`: `automatic` se aplica solo; `banked` hay que activarlo y caduca, así que nunca decir que sigue disponible.
+- Los avisos usan la ventana de `Terminadas` (`<app>-reinicio.json`). Lo ya avisado se apunta en `resets.<app>.last` y `resets.<app>.next`; lo que había al activarlo y lo de hace más de un día no se avisa.
+- Los enlaces vienen de fuera: solo se abren los `https` (`SoloWeb`).
+- `VALLETOKENS_REINICIOS=<url>` cambia la dirección, para probar con un servidor falso.
 
 ## Probar sin intervención
 

@@ -13,6 +13,7 @@ namespace ValleTokens
     {
         public ServiceState Claude, Codex;
         public TokenTotals Tokens;
+        public Dictionary<string, Reinicio> Resets;    // null si no se han pedido
         public bool Busy;
     }
 
@@ -251,6 +252,8 @@ namespace ValleTokens
                         TextRenderer.DrawText(g, "Consultando…", fSmall, new Point(x, y), Dim, flags);
                         y += S(22);
                     }
+                    Reinicio extra;
+                    if (m.Resets != null && m.Resets.TryGetValue(st.Name.ToLowerInvariant(), out extra)) y = DrawReset(g, extra, fLabel, fSmall, x, y, w, s) + S(12);
                 }
 
                 if (m.Tokens != null && m.Tokens.Any)
@@ -293,10 +296,45 @@ namespace ValleTokens
                 y += S(ages.Count == 1 ? 4 : 10);
                 int lx = Link(g, "Uso en claude.ai", fLink, x, y, s, hits, hover, Opener(services[0].UsageUrl));
                 Link(g, "Uso en ChatGPT", fLink, lx + S(20), y, s, hits, hover, Opener(services[1].UsageUrl));
-                y += S(20) + S(14);
+                y += S(20);
+                if (m.Resets != null)
+                {
+                    y += S(6);
+                    Link(g, "Reinicios extra: datos de The Reset Index", fLink, x, y, s, hits, hover, Opener(Reinicios.Web));
+                    y += S(20);
+                }
+                y += S(14);
             }
             return y;
         }
+
+        // reinicio extra: el anunciado, bien visible; el último y lo que quizá venga, en pequeño
+        static int DrawReset(Graphics g, Reinicio r, Font fLabel, Font fSmall, int x, int y, int w, float s)
+        {
+            var flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+            Func<string, string, Font, Color, int, int> line = (left, right, f, c, h) =>
+            {
+                TextRenderer.DrawText(g, left, f, new Point(x, y), c, flags);
+                TextRenderer.DrawText(g, right, fSmall, new Rectangle(x, y + Ascent(f) - Ascent(fSmall), w, (int)Math.Round(18 * s)), c, flags | TextFormatFlags.Right);
+                return y + (int)Math.Round(h * s);
+            };
+            if (r.Anunciado) y = line("Reinicio extra", r.Proximo.HasValue ? Before(r.Proximo.Value) : "anunciado, sin hora", fLabel, Fg, 24);
+            else if (r.Tarde) y = line("Reinicio extra", "anunciado, aún no ha llegado", fLabel, Fg, 24);
+            if (r.Ultimo.HasValue) y = line("Último reinicio extra", Day(r.Ultimo.Value) + (r.UltimoSinHora || (DateTime.Now - r.Ultimo.Value).TotalDays > 7 ? "" : ", " + r.Ultimo.Value.ToString("H:mm", Es)), fSmall, Dim, 18);
+            if (r.Supuesto) y = line("Quizá haya otro", (r.Desde.Value <= DateTime.Now ? "hasta el " : "del " + Short(r.Desde.Value) + " al ") + Short(r.Hasta.Value), fSmall, Dim, 18);
+            return y;
+        }
+
+        static string Short(DateTime t) { return t.Day + " de " + Months[t.Month - 1]; }
+
+        static string Day(DateTime t)
+        {
+            int days = (int)(t.Date - DateTime.Now.Date).TotalDays;
+            return days == 0 ? "hoy" : days == -1 ? "ayer" : days == 1 ? "mañana" : Math.Abs(days) < 7 ? "el " + Days[(int)t.DayOfWeek] : "el " + Short(t);
+        }
+
+        // «hoy, antes de las 20:00»: la hora que dan es el límite de lo prometido
+        public static string Before(DateTime t) { return Day(t) + ", antes de la" + (t.Hour == 1 ? " " : "s ") + t.ToString("H:mm", Es); }
 
         static int Ascent(Font f) { return (int)Math.Round(f.Size * f.FontFamily.GetCellAscent(f.Style) / f.FontFamily.GetEmHeight(f.Style)); }
 

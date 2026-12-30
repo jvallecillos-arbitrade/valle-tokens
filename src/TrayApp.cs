@@ -20,7 +20,7 @@ namespace ValleTokens
         readonly Popup popup;
         readonly System.Windows.Forms.Timer timer;
         readonly ContextMenu menu;
-        MenuItem miAutostart, miAlerts, miPermissions, miFinished;
+        MenuItem miAutostart, miAlerts, miPermissions, miFinished, miResets;
         Icon currentIcon;
         DateTime lastRun = DateTime.MinValue, credsSeen = DateTime.MinValue;
         Updater.Info pendingUpdate;
@@ -50,6 +50,7 @@ namespace ValleTokens
             SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == PowerModes.Resume) popup.BeginInvoke(new Action(() => RefreshNow(false))); };
 
             RefreshNow(false);
+            CheckResets();
             Avisos.Vigilar();
 
             if (mode == "novedades")
@@ -104,7 +105,15 @@ namespace ValleTokens
                 Settings.Save();
             });
             m.MenuItems.Add(miPermissions);
+            miResets = new MenuItem("Avisarme de los reinicios extra", (s, e) =>
+            {
+                Reinicios.Activar(!Reinicios.Activo);
+                Model.Resets = null;
+                popup.Redraw();
+                CheckResets();
+            });
             m.MenuItems.Add(miFinished);
+            m.MenuItems.Add(miResets);
             m.MenuItems.Add(miAlerts);
             m.MenuItems.Add("Probar las burbujas", (s, e) =>
             {
@@ -133,6 +142,7 @@ namespace ValleTokens
             {
                 miPermissions.Checked = Conexion.ConPermisos;
                 miFinished.Checked = Conexion.ConTerminadas;
+                miResets.Checked = Reinicios.Activo;
                 miAlerts.Checked = Settings.GetBool("alerts", true);
                 miLeft.Checked = IconShowsLeft;
                 miUsed.Checked = !IconShowsLeft;
@@ -199,6 +209,25 @@ namespace ValleTokens
             if (due) RefreshNow(false);
             else if (popup.Visible) popup.Redraw(); // los «hace N min» y las cuentas atrás
             if (Updater.Due) CheckUpdates(false);
+            CheckResets();
+        }
+
+        void CheckResets()
+        {
+            Reinicios.Consultar(todo =>
+            {
+                try
+                {
+                    popup.BeginInvoke(new Action(() =>
+                    {
+                        if (!Reinicios.Activo) return;
+                        Model.Resets = todo;
+                        popup.Redraw();
+                        if (Reinicios.Avisar(todo)) RefreshNow(false);
+                    }));
+                }
+                catch { }
+            });
         }
 
         public void RefreshNow(bool manual)

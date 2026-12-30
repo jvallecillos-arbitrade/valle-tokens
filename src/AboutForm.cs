@@ -26,7 +26,8 @@ namespace ValleTokens
                     "Nunca decide sola: si algo falla, la aplicación pregunta en su ventana, como siempre.",
                     "Cuando una sesión de Claude Code o de Codex termina, sale un aviso con su título y cómo acaba su respuesta. Se queda hasta que entras en ella, y con un clic te lleva allí.",
                     "El bichito de Claude y el icono de Codex, animados, para saber de un vistazo quién te llama. Si Windows tiene las animaciones quitadas, se quedan quietos.",
-                    "Las dos cosas vienen desactivadas. Se activan con el clic derecho en el icono. En Codex hay que confiar en ellas una vez, en sus ajustes, en Hooks.",
+                    "Avisa cuando Claude o Codex anuncian o hacen un reinicio extra de los límites para todos, y lo enseña en la ventana del uso. Los datos son de The Reset Index (theresetcompany.ai).",
+                    "Las tres cosas vienen desactivadas. Se activan con el clic derecho en el icono. En Codex hay que confiar en las dos primeras una vez, en sus ajustes, en Hooks.",
                     "La ventana del uso, más limpia: iconos de Claude y de Codex, una sola línea para la hora de los datos y enlaces y botones más fáciles de pulsar.",
                 }
             },

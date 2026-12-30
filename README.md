@@ -26,6 +26,12 @@ Las dos cosas vienen desactivadas. Actívalas con el clic derecho en el icono: �
 - Si en Codex usas la revisión automática, la burbuja no sale: decide su revisor.
 - Algunos permisos de Codex (los del navegador, por ejemplo) no se pueden contestar desde fuera. Para esos sale una burbuja fija con el botón «Abrir Codex».
 
+## Reinicios extra
+
+De vez en cuando OpenAI o Anthropic reinician los límites a todo el mundo, fuera de tu hora normal. Con «Avisarme de los reinicios extra» (clic derecho en el icono) sale un aviso fijo cuando lo anuncian y cuando lo hacen, y la ventana del uso enseña el último. Algunos no se aplican solos: hay que activarlos en los ajustes de uso antes de que caduquen, y el aviso lo dice.
+
+Datos de [The Reset Index](https://theresetcompany.ai), que los recoge de lo que publican los equipos de cada empresa. Pueden equivocarse, y no saben nada de tu cuenta: tu plan puede no estar incluido. Viene desactivado.
+
 ## Instalar
 
 Descarga `ValleTokens.exe` de la [última versión](https://github.com/jvallecillos-arbitrade/valle-tokens/releases/latest), ábrelo y responde **Sí**. Se instala solo para tu usuario, sin permisos de administrador, arranca con Windows y se actualiza sola.
@@ -39,4 +45,4 @@ Windows puede avisar de que el programa no está firmado: «Más información» 
 
 ## Privacidad
 
-Las sesiones se leen solo en tu equipo y solo se envían a Anthropic y a OpenAI para pedir tu uso. A GitHub solo se le pregunta cuál es la última versión. De los permisos se apunta en tu equipo la hora, la aplicación y la respuesta, nunca la orden. De las sesiones terminadas se guarda el título y una frase de la respuesta mientras el aviso está a la vista. Nada de eso se envía. Los datos de uso salen de puntos de consulta no documentados que usan las propias Claude Code y Codex, y pueden cambiar.
+Las sesiones se leen solo en tu equipo y solo se envían a Anthropic y a OpenAI para pedir tu uso. A GitHub solo se le pregunta cuál es la última versión. Si activas los reinicios extra, se descarga cada 15 minutos o así la lista pública de The Reset Index, sin enviar ningún dato tuyo. De los permisos se apunta en tu equipo la hora, la aplicación y la respuesta, nunca la orden. De las sesiones terminadas se guarda el título y una frase de la respuesta mientras el aviso está a la vista. Nada de eso se envía. Los datos de uso salen de puntos de consulta no documentados que usan las propias Claude Code y Codex, y pueden cambiar.

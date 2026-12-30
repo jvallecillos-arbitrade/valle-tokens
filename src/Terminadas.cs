@@ -21,6 +21,8 @@ namespace ValleTokens
     class Fin
     {
         public string App, Sesion, Titulo, Texto, Transcripcion, Archivo;
+        public string Web = "";         // el anuncio, si no es una sesión sino un reinicio extra de los límites
+        public bool Reinicio;
         public bool Escritorio, Fallo;
         public long Ventana;            // la de la terminal o el editor, si no es la aplicación de escritorio
         public DateTime Cuando;         // UTC
@@ -88,7 +90,8 @@ namespace ValleTokens
             string texto = J.Serialize(new Dic
             {
                 { "app", f.App }, { "sesion", f.Sesion }, { "titulo", f.Titulo }, { "texto", f.Texto }, { "transcripcion", f.Transcripcion },
-                { "escritorio", f.Escritorio }, { "fallo", f.Fallo }, { "ventana", f.Ventana.ToString() }, { "cuando", f.Cuando.ToString("o") }
+                { "escritorio", f.Escritorio }, { "fallo", f.Fallo }, { "ventana", f.Ventana.ToString() }, { "cuando", f.Cuando.ToString("o") },
+                { "reinicio", f.Reinicio }, { "web", f.Web }
             });
             File.WriteAllText(ruta + ".nuevo", texto, new UTF8Encoding(false));
             if (File.Exists(ruta)) File.Replace(ruta + ".nuevo", ruta, null); else File.Move(ruta + ".nuevo", ruta);
@@ -180,7 +183,7 @@ namespace ValleTokens
         }
 
         // Codex tarda un momento en marcar la conversación como no leída: antes de eso no se sabe si ya la ha visto
-        static bool EnSuPunto(Fin f) { return f.App != "codex" || (DateTime.UtcNow - f.Cuando).TotalSeconds > 3; }
+        static bool EnSuPunto(Fin f) { return f.App != "codex" || f.Reinicio || (DateTime.UtcNow - f.Cuando).TotalSeconds > 3; }
 
         // Las que faltan por ver. Quita las que ya no hacen falta: vistas, retomadas o de otro día.
         static List<Fin> Pendientes()
@@ -190,7 +193,8 @@ namespace ValleTokens
             {
                 Fin f = Leer(ruta);
                 if (f == null) continue;
-                if (Permisos.EnPausa("terminadas") || (DateTime.UtcNow - f.Cuando).TotalHours > 12 || EnSuPunto(f) && LaEstaViendo(f) || Retomada(f)) Quitar(f);
+                bool vieja = (DateTime.UtcNow - f.Cuando).TotalHours > 12;
+                if (vieja || !f.Reinicio && (Permisos.EnPausa("terminadas") || EnSuPunto(f) && LaEstaViendo(f) || Retomada(f))) Quitar(f);
                 else l.Add(f);
             }
             return l.OrderByDescending(f => f.Cuando).ToList();
@@ -205,6 +209,7 @@ namespace ValleTokens
                 {
                     App = Json.Texto(d, "app"), Sesion = Json.Texto(d, "sesion"), Titulo = Json.Texto(d, "titulo"), Texto = Json.Texto(d, "texto"),
                     Transcripcion = Json.Texto(d, "transcripcion"), Escritorio = J.Bool(d, "escritorio"), Fallo = J.Bool(d, "fallo"),
+                    Reinicio = J.Bool(d, "reinicio"), Web = Reinicios.SoloWeb(Json.Texto(d, "web")),
                     Ventana = long.Parse(Json.Texto(d, "ventana")), Archivo = ruta,
                     Cuando = DateTime.Parse(Json.Texto(d, "cuando"), null, System.Globalization.DateTimeStyles.RoundtripKind)
                 };
@@ -282,6 +287,17 @@ namespace ValleTokens
             return 0;
         }
 
+        // Los reinicios extra usan la misma ventana. Uno por aplicación: el nuevo sustituye al anterior.
+        public static void AvisarReinicio(string app, string titulo, string texto, string web)
+        {
+            Guardar(new Fin { App = app, Sesion = "reinicio", Titulo = titulo, Texto = texto, Transcripcion = "", Cuando = DateTime.UtcNow, Reinicio = true, Web = web ?? "" });
+        }
+
+        public static void QuitarReinicio(string app)
+        {
+            try { if (Directory.Exists(Carpeta)) File.Delete(Path.Combine(Carpeta, app + "-reinicio.json")); } catch (Exception) { }
+        }
+
         public static void Probar()
         {
             Guardar(new Fin { App = "claude", Sesion = "prueba", Titulo = "Sesión de prueba", Texto = "Aquí verás cómo empieza su respuesta o lo que te pregunta", Transcripcion = "", Cuando = DateTime.UtcNow });
@@ -303,7 +319,7 @@ namespace ValleTokens
         }
 
         // Siempre debajo de los permisos, que son los que bloquean
-        VentanaTerminadas(List<Fin> l, Func<List<Fin>> leer) : base("Sesiones terminadas", long.MaxValue)
+        VentanaTerminadas(List<Fin> l, Func<List<Fin>> leer) : base("Avisos de ValleTokens", long.MaxValue)
         {
             this.leer = leer;
             marco = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = filas, Focusable = false };
@@ -346,7 +362,8 @@ namespace ValleTokens
         void Ir(Fin f)
         {
             if (!Quieta) return;
-            if (f.Escritorio) Win.Abrir(Peticion.EnlaceA(f.App, f.Sesion), f.App == "codex" ? Peticion.AumidCodex : Peticion.AumidClaude);
+            if (f.Web != "") System.Diagnostics.Process.Start(f.Web);
+            else if (f.Escritorio) Win.Abrir(Peticion.EnlaceA(f.App, f.Sesion), f.App == "codex" ? Peticion.AumidCodex : Peticion.AumidClaude);
             else if (f.Ventana != 0 && Win.Existe(new IntPtr(f.Ventana))) Win.TraerDelante(new IntPtr(f.Ventana));
             Olvidar(f);
         }
@@ -369,7 +386,7 @@ namespace ValleTokens
             public Fila(Fin f, VentanaTerminadas v)
             {
                 Fin = f;
-                bool sitio = f.Escritorio || f.Ventana != 0;
+                bool sitio = f.Escritorio || f.Ventana != 0 || f.Web != "";
                 Padding = new Thickness(18, 14, 10, 14);
                 SetResourceReference(BorderBrushProperty, "Linea");
                 SetResourceReference(BackgroundProperty, "Fondo");
@@ -391,12 +408,12 @@ namespace ValleTokens
                 Grid.SetColumn(c, 1);
                 var t = Texto("", 15, FontWeights.Normal, "Texto", new Thickness(0));
                 t.Inlines.Add(new System.Windows.Documents.Run(f.Titulo) { FontWeight = FontWeights.SemiBold });
-                t.Inlines.Add(f.Fallo ? " se ha parado" : " ha terminado");
+                if (!f.Reinicio) t.Inlines.Add(f.Fallo ? " se ha parado" : " ha terminado");
                 c.Children.Add(t);
                 if (f.Texto != "")
                 {
                     var r = Texto(f.Texto, 13, FontWeights.Normal, f.Fallo ? "Error" : "Suave", new Thickness(0, 3, 0, 0));
-                    r.LineHeight = 18; r.MaxHeight = 36; r.TextTrimming = TextTrimming.CharacterEllipsis;
+                    r.LineHeight = 18; r.MaxHeight = f.Reinicio ? 72 : 36; r.TextTrimming = TextTrimming.CharacterEllipsis;
                     c.Children.Add(r);
                 }
                 var pie = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
@@ -404,8 +421,8 @@ namespace ValleTokens
                 hora.VerticalAlignment = VerticalAlignment.Center;
                 if (sitio)
                 {
-                    var abrir = v.Boton(f.Escritorio ? "Abrir en " + f.Nombre : "Ir a su ventana", "Enlace", () => v.Ir(f));
-                    AutomationProperties.SetName(abrir, "Abrir " + f.Titulo + " en " + f.Nombre);
+                    var abrir = v.Boton(f.Reinicio ? "Ver el anuncio" : f.Escritorio ? "Abrir en " + f.Nombre : "Ir a su ventana", "Enlace", () => v.Ir(f));
+                    AutomationProperties.SetName(abrir, f.Reinicio ? "Ver el anuncio: " + f.Titulo : "Abrir " + f.Titulo + " en " + f.Nombre);
                     DockPanel.SetDock(abrir, Dock.Left);
                     pie.Children.Add(abrir);
                     hora.Margin = new Thickness(14, 1, 0, 0);   // 1: misma línea de base que el enlace
