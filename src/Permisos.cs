@@ -138,8 +138,9 @@ namespace ValleTokens
         public string Descripcion = "";
         public string Detalle = "";
         public bool Monoespaciado = true;
+        public bool EsCambio;           // lo que se quita y se pone en un archivo, línea a línea
         public string TextoSi = "Permitir", TextoNo = "Denegar";
-        public string TextoAbrir;       // tercer botón; null = no hay
+        public string TextoAbrir;       // lo que hace la fila de la sesión; null = no se puede abrir
         public bool AbrirCierra;        // en Codex, abrir la app cede la decisión a su propio aviso
         public string Regla;            // lo que dejaría de preguntar, si se marca la casilla
         public List<Pregunta> Preguntas = new List<Pregunta>();
@@ -316,13 +317,13 @@ namespace ValleTokens
             }
             else if (h == "ExitPlanMode")
             {
-                p.Titulo = "¿Aprobar este plan?"; p.TextoSi = "Aprobar plan"; p.TextoNo = "Seguir planificando";
+                p.Titulo = "¿Aprobar este plan?"; p.TextoSi = "Aprobar"; p.TextoNo = "Seguir planificando";
                 p.Detalle = Regex.Replace(Json.Texto(e, "plan"), @"(?m)^#{1,6}[ \t]+", ""); p.Monoespaciado = false;
             }
             else if (h == "Bash" || h == "PowerShell" || h == "Monitor") { p.Titulo = "¿Ejecutar este comando?"; p.Detalle = Json.Texto(e, "command"); }
-            else if (h == "apply_patch") { p.Titulo = "¿Aplicar estos cambios?"; p.Detalle = Json.Texto(e, "command"); }
-            else if (h == "Edit") { p.Titulo = "¿Editar " + nombre + "?"; p.Detalle = archivo + "\n\n" + Cambio(e); }
-            else if (h == "MultiEdit") { p.Titulo = "¿Editar " + nombre + "?"; p.Detalle = archivo + "\n\n" + string.Join("\n\n", Json.Lista(e, "edits").Select(Cambio)); }
+            else if (h == "apply_patch") { p.Titulo = "¿Aplicar estos cambios?"; p.EsCambio = true; p.Detalle = Json.Texto(e, "command"); }
+            else if (h == "Edit") { p.Titulo = "¿Editar " + nombre + "?"; p.EsCambio = true; p.Detalle = archivo + "\n\n" + Cambio(e); }
+            else if (h == "MultiEdit") { p.Titulo = "¿Editar " + nombre + "?"; p.EsCambio = true; p.Detalle = archivo + "\n\n" + string.Join("\n\n", Json.Lista(e, "edits").Select(Cambio)); }
             else if (h == "Write") { p.Titulo = "¿Escribir " + nombre + "?"; p.Detalle = archivo + "\n\n" + Json.Texto(e, "content"); }
             else if (h == "Read") { p.Titulo = "¿Leer " + nombre + "?"; p.Detalle = archivo; }
             else if (h == "WebFetch") { p.Titulo = "¿Abrir esta web?"; p.Detalle = Json.Texto(e, "url"); p.Descripcion = Json.Texto(e, "prompt"); }

@@ -5,16 +5,13 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Interop;
-using System.Windows.Markup;
-using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace ValleTokens
 {
     // Lo que comparten las burbujas de la derecha: siempre visibles, sin robar el teclado y apiladas por orden.
-    // Colores y letra, los de Look.
+    // El aspecto, en Lista.cs.
     abstract class Flotante : Window
     {
         const int Separacion = 8, MargenDerecho = 16, MargenArriba = 72, EsperaClicMs = 500;
@@ -26,48 +23,25 @@ namespace ValleTokens
 
         protected static Application Aplicacion()
         {
-            var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-            app.Resources = (ResourceDictionary)XamlReader.Parse(Estilos.Xaml());
+            var app = Tema.Aplicacion();
+            app.ShutdownMode = ShutdownMode.OnMainWindowClose;
             return app;
         }
 
-        protected Flotante(string titulo, long orden)
+        // app: de quién es, para que lo diga su icono del reloj
+        protected Flotante(string titulo, long orden, string app)
         {
             this.orden = orden;
             Title = titulo;
-            WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
-            Topmost = true; ShowActivated = false; SizeToContent = SizeToContent.Height; Width = 380;
-            WindowStartupLocation = WindowStartupLocation.Manual; Left = -4000; Top = 0;
-            UseLayoutRounding = true; FontSize = 14;
-            FontFamily = new FontFamily("Segoe UI");
-            SetResourceReference(BackgroundProperty, "Fondo");
-            SetResourceReference(ForegroundProperty, "Texto");
-            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            Lista.Vestir(this);
+            ShowActivated = false; SizeToContent = SizeToContent.Height; Width = Lista.Ancho + Lista.Sombra.Left + Lista.Sombra.Right;
+            Left = -4000; Top = 0;
             SourceInitialized += (s, e) =>
             {
                 hwnd = new WindowInteropHelper(this).Handle;
-                Win.PrepararVentana(hwnd, orden);
-                Native.RoundCorners(hwnd, Look.Border);
+                Win.PrepararVentana(hwnd, orden, app);
             };
-            Loaded += (s, e) => { Colocar(); Reloj(); };
-        }
-
-        protected static readonly FontFamily Mono = new FontFamily("Cascadia Mono, Consolas");
-
-        protected static Style Estilo(string clave) { return (Style)Application.Current.Resources[clave]; }
-
-        protected static TextBlock Texto(string s, double tam, FontWeight peso, string color, Thickness margen)
-        {
-            var t = new TextBlock { Text = s, FontSize = tam, FontWeight = peso, Margin = margen, TextWrapping = TextWrapping.Wrap };
-            t.SetResourceReference(TextBlock.ForegroundProperty, color);
-            return t;
-        }
-
-        protected Button Boton(string texto, string estilo, Action hacer)
-        {
-            var b = new Button { Content = texto, Style = Estilo(estilo) };
-            b.Click += (s, e) => { if (Quieta) hacer(); };
-            return b;
+            Loaded += (s, e) => { Colocar(); Reloj(); if (Content is FrameworkElement) Lista.Entrar((FrameworkElement)Content, 32, 0, 260); };
         }
 
         // Si la burbuja acaba de salir o de moverse, ese clic iba para otra cosa: se ignora.
@@ -75,7 +49,7 @@ namespace ValleTokens
         protected void NoTocar() { quietaDesde = DateTime.UtcNow; }
 
         protected virtual void CadaSegundo() { }
-        // y: dónde empieza; limite: hasta dónde puede llegar; en píxeles de la pantalla
+        // y: dónde empieza la tarjeta; limite: hasta dónde puede llegar; en píxeles de la pantalla y sin contar la sombra
         protected virtual void Ajustar(int y, int alto, int limite, int delante) { }
 
         protected double Escala { get { return PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice.M11; } }
@@ -86,7 +60,7 @@ namespace ValleTokens
             t.Tick += (s, e) =>
             {
                 Colocar();
-                if (++vueltas % 8 == 0) { Win.SiempreEncima(hwnd); CadaSegundo(); }
+                if (++vueltas % 8 == 0) { Win.SiempreEncima(hwnd); Tema.Seguir(); CadaSegundo(); }
             };
             t.Start();
         }
@@ -96,101 +70,21 @@ namespace ValleTokens
         {
             var zona = Win.ZonaPrincipal();
             double escala = Escala;
+            int sombra = (int)((Lista.Sombra.Top + Lista.Sombra.Bottom) * escala);
             int sep = (int)(Separacion * escala), y = zona.Top + (int)(MargenArriba * escala), delante = 0;
             foreach (var otra in Win.Burbujas().Where(b => b.Value < orden))
             {
                 var o = Win.Rect(otra.Key);
-                y += o.Bottom - o.Top + sep; delante++;
+                y += o.Bottom - o.Top - sombra + sep; delante++;
             }
             int limite = zona.Bottom - sep;
             var yo = Win.Rect(hwnd);
-            Ajustar(y, yo.Bottom - yo.Top, limite, delante);
+            Ajustar(y, yo.Bottom - yo.Top - sombra, limite, delante);
             yo = Win.Rect(hwnd);
-            y = Math.Max(zona.Top, Math.Min(y, limite - (yo.Bottom - yo.Top)));
-            int x = zona.Right - (yo.Right - yo.Left) - (int)(MargenDerecho * escala);
+            y = Math.Max(zona.Top, Math.Min(y, limite - (yo.Bottom - yo.Top - sombra))) - (int)(Lista.Sombra.Top * escala);
+            int x = zona.Right - (yo.Right - yo.Left) - (int)((MargenDerecho - Lista.Sombra.Right) * escala);
             if (yo.Left != x || yo.Top != y) { Win.Mover(hwnd, x, y); NoTocar(); }
             else if (quietaDesde == DateTime.MaxValue) NoTocar();
-        }
-    }
-
-    static class Estilos
-    {
-        static string Hex(System.Drawing.Color c) { return "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2"); }
-
-        public static string Xaml()
-        {
-            var c = new[] { Hex(Look.Bg), Hex(Look.Fg), Hex(Look.Dim), "#2C2C2C", "#7A7A7A", "#E8E8E8", "#181818", "#FFFFFF", Hex(Look.HoverBg), "#4A4A4A", Hex(Look.Red), Hex(Look.Line), "#282828", "#00FFFFFF" };
-            var claves = new[] { "Fondo", "Texto", "Suave", "Bloque", "Borde", "Accion", "SobreAccion", "AccionEncima", "Encima", "EncimaDeEncima", "Error", "Linea", "FilaEncima", "Nada" };
-            var s = new StringBuilder("<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' xmlns:sys='clr-namespace:System;assembly=mscorlib'>");
-            for (int i = 0; i < c.Length; i++) s.Append("<SolidColorBrush x:Key='" + claves[i] + "' Color='" + c[i] + "'/>");
-            s.Append(Boton("Principal", 44, 14, "SemiBold", "Accion", "SobreAccion", "AccionEncima", "20,0", "None"));
-            s.Append(Boton("Secundario", 44, 14, "SemiBold", "Encima", "Texto", "EncimaDeEncima", "20,0", "None"));
-            s.Append(Boton("Terciario", 44, 14, "Normal", "Nada", "Texto", "Nada", "0", "Underline"));
-            s.Append(Boton("Enlace", 32, 13, "Normal", "Nada", "Texto", "Nada", "0", "Underline"));
-            s.Append(@"
-    <Style x:Key='Icono' TargetType='Button'>
-      <Setter Property='Width' Value='36'/><Setter Property='Height' Value='36'/>
-      <Setter Property='FontFamily' Value='Segoe Fluent Icons, Segoe MDL2 Assets'/><Setter Property='FontSize' Value='12'/><Setter Property='TextOptions.TextRenderingMode' Value='Grayscale'/>
-      <Setter Property='Foreground' Value='{DynamicResource Suave}'/><Setter Property='Cursor' Value='Hand'/>
-      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
-        <Border x:Name='b' CornerRadius='6' Background='{DynamicResource Nada}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
-        <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource Encima}'/></Trigger></ControlTemplate.Triggers>
-      </ControlTemplate></Setter.Value></Setter>
-    </Style>
-    <Style x:Key='Opcion' TargetType='ToggleButton'>
-      <Setter Property='Foreground' Value='{DynamicResource Texto}'/><Setter Property='Cursor' Value='Hand'/>
-      <Setter Property='Margin' Value='0,0,0,4'/><Setter Property='MinHeight' Value='40'/>
-      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ToggleButton'>
-        <Border x:Name='f' CornerRadius='6' Background='{DynamicResource Fondo}' Padding='8,10' Margin='-8,0,-8,0'>
-          <DockPanel>
-            <Border x:Name='m' DockPanel.Dock='Left' Width='20' Height='20' CornerRadius='4' BorderThickness='1.5' BorderBrush='{DynamicResource Borde}' Background='{DynamicResource Fondo}' VerticalAlignment='Top' Margin='0,1,12,0'>
-              <TextBlock x:Name='v' Text='&#xE73E;' FontFamily='Segoe Fluent Icons, Segoe MDL2 Assets' FontSize='12' Foreground='{DynamicResource SobreAccion}' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Hidden'/>
-            </Border>
-            <ContentPresenter VerticalAlignment='Center'/>
-          </DockPanel>
-        </Border>
-        <ControlTemplate.Triggers>
-          <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='f' Property='Background' Value='{DynamicResource Encima}'/></Trigger>
-          <Trigger Property='IsChecked' Value='True'>
-            <Setter TargetName='m' Property='Background' Value='{DynamicResource Accion}'/><Setter TargetName='m' Property='BorderBrush' Value='{DynamicResource Accion}'/>
-            <Setter TargetName='v' Property='Visibility' Value='Visible'/>
-          </Trigger>
-          <DataTrigger Binding='{Binding Uid, RelativeSource={RelativeSource Self}}' Value='una'>
-            <Setter TargetName='m' Property='CornerRadius' Value='10'/><Setter TargetName='v' Property='FontSize' Value='11'/>
-          </DataTrigger>
-        </ControlTemplate.Triggers>
-      </ControlTemplate></Setter.Value></Setter>
-    </Style>
-    <Style TargetType='ScrollBar'>
-      <Style.Resources><sys:Double x:Key='{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}'>80</sys:Double></Style.Resources>
-      <Setter Property='Width' Value='12'/><Setter Property='MinWidth' Value='12'/>
-      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'>
-        <Track x:Name='PART_Track' IsDirectionReversed='True'>
-          <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'>
-            <Border Background='Transparent'><Border CornerRadius='3' Margin='3,3,3,3' Background='{DynamicResource Borde}'/></Border>
-          </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
-        </Track>
-      </ControlTemplate></Setter.Value></Setter>
-    </Style>
-    </ResourceDictionary>");
-            return s.ToString();
-        }
-
-        static string Boton(string clave, int alto, int letra, string peso, string fondo, string texto, string encima, string relleno, string subrayado)
-        {
-            return @"
-    <Style x:Key='" + clave + @"' TargetType='Button'>
-      <Setter Property='Height' Value='" + alto + @"'/><Setter Property='MinWidth' Value='48'/><Setter Property='FontSize' Value='" + letra + @"'/><Setter Property='FontWeight' Value='" + peso + @"'/>
-      <Setter Property='Foreground' Value='{DynamicResource " + texto + @"}'/><Setter Property='Cursor' Value='Hand'/>
-      <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
-        <Border x:Name='b' CornerRadius='6' Background='{DynamicResource " + fondo + @"}' Padding='" + relleno + @"'>
-          <TextBlock Text='{TemplateBinding Content}' TextDecorations='" + subrayado + @"' HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
-        <ControlTemplate.Triggers>
-          <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource " + encima + @"}'/></Trigger>
-          <Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.75'/></Trigger>
-        </ControlTemplate.Triggers>
-      </ControlTemplate></Setter.Value></Setter>
-    </Style>";
         }
     }
 
@@ -228,11 +122,12 @@ namespace ValleTokens
         [DllImport("user32")] static extern bool IsWindow(IntPtr h);
         [DllImport("user32")] static extern bool IsIconic(IntPtr h);
         [DllImport("user32")] static extern bool ShowWindow(IntPtr h, int n);
-        const string Marca = "BurbujaPermisosOrden";
+        const string Marca = "BurbujaPermisosOrden", MarcaApp = "BurbujaPermisosApp";
 
-        public static void PrepararVentana(IntPtr h, long orden)
+        public static void PrepararVentana(IntPtr h, long orden, string app)
         {
             SetProp(h, Marca, new IntPtr(orden));
+            if (app != null) SetProp(h, MarcaApp, new IntPtr(app == "codex" ? 2 : 1));
             const int NoActivar = 0x08000000, SinAltTab = 0x80;     // no roba el teclado ni sale en Alt+Tab
             SetWindowLongPtr(h, -20, new IntPtr(GetWindowLongPtr(h, -20).ToInt64() | NoActivar | SinAltTab));
         }
@@ -248,6 +143,11 @@ namespace ValleTokens
             }, IntPtr.Zero);
             return l;
         }
+
+        // Quién espera respuesta en una burbuja: 1 Claude, 2 Codex, 3 los dos
+        public static int Esperando() { return Burbujas().Aggregate(0, (n, b) => n | GetProp(b.Key, MarcaApp).ToInt32()); }
+
+        public static void Colocar(IntPtr h, int x, int y, int ancho, int alto) { SetWindowPos(h, new IntPtr(-1), x, y, ancho, alto, 0x0010); }
 
         public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
         public static RECT ZonaPrincipal() { var r = new RECT(); SystemParametersInfo(0x30, 0, ref r, 0); return r; }

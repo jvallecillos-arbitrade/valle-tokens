@@ -149,12 +149,12 @@ namespace ValleTokens
                 {
                     hecho = true;
                     Terminadas.AvisarReinicio(r.App, r.Guardado ? r.Nombre + " te regala un reinicio" : r.Nombre + " ha reiniciado los límites",
-                        r.Guardado ? "No se aplica solo. Si tu plan lo incluye, actívalo en los ajustes de uso antes de que caduque." : "Es un reinicio extra, para todos. Puede tardar unos minutos en llegarte.", r.UltimoEnlace);
+                        (r.Guardado ? "No se aplica solo. Si tu plan lo incluye, actívalo en los ajustes de uso antes de que caduque." : "Es un reinicio extra, para todos. Puede tardar unos minutos en llegarte.") + " " + Credito + ".", r.UltimoEnlace);
                 }
                 if (anuncio != Settings.Get(kAnuncio, ""))
                 {
                     Settings.Set(kAnuncio, anuncio); cambia = true;
-                    if (anuncio != "" && !nuevo) Terminadas.AvisarReinicio(r.App, r.Nombre + " va a reiniciar los límites", r.Proximo.HasValue ? "Lo han anunciado para " + Look.Before(r.Proximo.Value) + "." : "Lo han anunciado, pero no han dicho la hora.", r.Enlace);
+                    if (anuncio != "" && !nuevo) Terminadas.AvisarReinicio(r.App, r.Nombre + " va a reiniciar los límites", (r.Proximo.HasValue ? "Lo han anunciado para " + Look.Before(r.Proximo.Value) + "." : "Lo han anunciado, pero no han dicho la hora.") + " " + Credito + ".", r.Enlace);
                 }
             }
             if (cambia) Settings.Save();

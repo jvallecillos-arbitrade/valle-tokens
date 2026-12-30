@@ -139,8 +139,17 @@ namespace ValleTokens
             sb.AppendLine("Ejemplo Claude: " + string.Join(" | ", demo.Limits.Select(l => l.Label + " " + l.Percent + " " + l.Resets)));
 
             var real = new Model { Claude = c, Codex = x, Tokens = t };
-            Save(Render(real, 1f), Path.Combine(dir, "ventana.png"));
-            Save(Render(real, 1.5f), Path.Combine(dir, "ventana-150.png"));
+            Tema.Aplicacion();
+            foreach (bool claro in new[] { true, false })
+            {
+                Tema.Poner(claro);
+                string t2 = claro ? "" : "-oscuro";
+                Foto(real, Pagina.Uso, 1, Path.Combine(dir, "ventana" + t2 + ".png"));
+                Foto(real, Pagina.Mas, 1, Path.Combine(dir, "mas" + t2 + ".png"));
+                Foto(real, Pagina.Novedades, 1, Path.Combine(dir, "novedades" + t2 + ".png"));
+            }
+            Tema.Poner(true);
+            Foto(real, Pagina.Uso, 1.5, Path.Combine(dir, "ventana-150.png"));
 
             var now = DateTime.Now;
             var sample = new Model
@@ -164,34 +173,32 @@ namespace ValleTokens
                         new Limit { Label = "Semana", Short = "sem", Percent = 97, Resets = now.Date.AddDays(4).AddHours(10).AddMinutes(23) },
                     }
                 },
-                Tokens = new TokenTotals { Any = true, Today = 45200000, Week = 310000000 }
+                Tokens = new TokenTotals { Any = true, Today = 45200000, Week = 310000000 },
+                Resets = new Dictionary<string, Reinicio> { { "codex", new Reinicio { App = "codex", Estado = "announced", Proximo = now.Date.AddDays(1).AddHours(1) } } }
             };
-            Save(Render(sample, 1f), Path.Combine(dir, "ejemplo.png"));
+            Foto(sample, Pagina.Uso, 1, Path.Combine(dir, "ejemplo.png"));
             sample.Claude = new ServiceState
             {
                 Name = "Claude", NeedsLogin = true, ActionLabel = "Iniciar sesión en Claude Code",
                 Error = "Para leer tu uso, inicia sesión una vez en Claude Code de terminal con tu cuenta de Claude."
             };
             sample.Tokens = null;
-            Save(Render(sample, 1.25f), Path.Combine(dir, "ejemplo-sin-sesion.png"));
+            sample.Codex.Updated = now.AddMinutes(-25);
+            Foto(sample, Pagina.Uso, 1.25, Path.Combine(dir, "ejemplo-sin-sesion.png"));
 
-            // iconos junto al reloj, sobre barra oscura y clara
-            var values = new double[] { -1, 3, 26, 64, 85, 93, 97 };
+            // iconos junto al reloj, sobre barra oscura y clara; la última pareja, esperando respuesta
+            var values = new double[] { -1, 26, 64, 85, 97, 64 };
             var sizes = new[] { 16, 20, 24, 32 };
-            using (var bmp = new Bitmap(values.Length * 40 + 10, sizes.Length * 2 * 40 + 10))
+            using (var bmp = new Bitmap(values.Length * 80 + 10, sizes.Length * 2 * 40 + 10))
             using (var g = Graphics.FromImage(bmp))
             {
                 g.Clear(Color.FromArgb(28, 28, 28));
-                for (int si = 0; si < sizes.Length; si++)
+                using (var light = new SolidBrush(Color.FromArgb(238, 238, 238))) g.FillRectangle(light, 0, sizes.Length * 40 + 5, bmp.Width, sizes.Length * 40 + 5);
+                for (int k = 0; k < sizes.Length * 2 * values.Length * 2; k++)
                 {
-                    using (var light = new SolidBrush(Color.FromArgb(238, 238, 238)))
-                        g.FillRectangle(light, 0, (sizes.Length + si) * 40 + 5, bmp.Width, 40);
-                    for (int vi = 0; vi < values.Length; vi++)
-                        using (var ic = TrayIcon.Bitmap_(values[vi], sizes[si]))
-                        {
-                            g.DrawImage(ic, 10 + vi * 40, 10 + si * 40);
-                            g.DrawImage(ic, 10 + vi * 40, 10 + (sizes.Length + si) * 40);
-                        }
+                    int vi = k / 2 % values.Length, fila = k / 2 / values.Length;
+                    using (var ic = TrayIcon.Bitmap_(k % 2 == 0 ? "claude" : "codex", values[vi], sizes[fila % sizes.Length], fila >= sizes.Length, vi == values.Length - 1))
+                        g.DrawImageUnscaled(ic, 10 + k % (2 * values.Length) * 40, 10 + fila * 40);
                 }
                 bmp.Save(Path.Combine(dir, "iconos.png"), ImageFormat.Png);
             }
@@ -205,20 +212,13 @@ namespace ValleTokens
             foreach (var l in st.Limits) sb.AppendLine("  " + l.Label + " [" + l.Short + "]: " + l.Percent + " %, " + (l.Resets.HasValue ? Look.ResetText(l.Resets.Value) : "sin hora"));
         }
 
-        static Bitmap Render(Model m, float s)
-        {
-            int w = (int)Math.Round(Popup.BaseWidth * s);
-            int h;
-            using (var tmp = new Bitmap(1, 1)) using (var g = Graphics.FromImage(tmp)) h = Look.Render(g, m, w, s, null, -1, null, null);
-            var bmp = new Bitmap(w, h);
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.Clear(Look.Bg);
-                Look.Render(g, m, w, s, new List<Popup.Hit>(), -1, null, null);
-            }
-            return bmp;
-        }
+        static void Foto(Model m, Pagina p, double escala, string archivo) { Guardar(Popup.Foto(m, p, escala), archivo); }
 
-        static void Save(Bitmap b, string f) { using (b) b.Save(f, ImageFormat.Png); }
+        public static void Guardar(System.Windows.Media.Imaging.BitmapSource b, string archivo)
+        {
+            var e = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            e.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(b));
+            using (var f = File.Create(archivo)) e.Save(f);
+        }
     }
 }

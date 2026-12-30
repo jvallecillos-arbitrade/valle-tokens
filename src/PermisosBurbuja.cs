@@ -1,21 +1,16 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Interop;
-using System.Windows.Markup;
+using System.Windows.Documents;
 using System.Windows.Media;
-using System.Windows.Threading;
 
 namespace ValleTokens
 {
-    // La burbuja: siempre visible a la derecha, sin robar el teclado, hasta que se contesta. Colores y letra, los de Look.
+    // La burbuja: siempre visible a la derecha, sin robar el teclado, hasta que se contesta.
     class Burbuja : Flotante
     {
         const int MaxCaracteres = 60000;
@@ -24,8 +19,9 @@ namespace ValleTokens
         readonly Respuesta r = new Respuesta();
         readonly List<KeyValuePair<Pregunta, List<ToggleButton>>> grupos = new List<KeyValuePair<Pregunta, List<ToggleButton>>>();
         StackPanel cuerpo;
-        Button plegar;
-        CheckBox recordar;
+        Button cabecera;
+        FrameworkElement plegar;
+        ToggleButton recordar;
         TextBlock falta;
         bool plegadaPorMi, plegadaPorSitio;
         int altoAbierta;
@@ -38,163 +34,183 @@ namespace ValleTokens
             return v.r;
         }
 
-        Burbuja(Peticion p) : base(p.Nombre + " espera tu respuesta", DateTime.UtcNow.Ticks)
+        // Para las pruebas: la tarjeta, sin abrir la ventana
+        public static FrameworkElement Muestra(Peticion p) { var v = new Burbuja(p); var x = (FrameworkElement)v.Content; v.Content = null; return x; }
+
+        Burbuja(Peticion p) : base(p.Nombre + " espera tu respuesta", DateTime.UtcNow.Ticks, p.App)
         {
             this.p = p;
-            Content = Construir();
+            Content = Lista.Tarjeta(Construir());
         }
 
         // ---------- contenido ----------
 
         UIElement Construir()
         {
-            var raiz = new StackPanel { Margin = new Thickness(18, 12, 18, 18) };
+            var raiz = new StackPanel();
             raiz.Children.Add(Cabecera());
-            raiz.Children.Add(Texto(p.Titulo, 17, FontWeights.SemiBold, "Texto", new Thickness(0, 10, 0, 0)));
-
             cuerpo = new StackPanel();
-            if (p.Descripcion.Trim() != "") cuerpo.Children.Add(Texto(Recortar(p.Descripcion, 400), 13, FontWeights.Normal, "Suave", new Thickness(0, 4, 0, 0)));
-            if (p.Detalle.Trim() != "") cuerpo.Children.Add(Bloque());
-            foreach (var q in p.Preguntas) cuerpo.Children.Add(BloquePregunta(q));
+            var g = new Grupo(FilaSesion(), p.Detalle.Trim() == "" ? null : Bloque(), FilaRecordar());
+            if (!g.Vacio) cuerpo.Children.Add(g);
+            foreach (var q in p.Preguntas) BloquePregunta(q);
 
-            if (p.Regla != null)
-            {
-                recordar = new CheckBox { Margin = new Thickness(0, 8, 0, 0), Style = (Style)Application.Current.Resources["Opcion"] };
-                var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
-                t.Inlines.Add("No volver a preguntar por ");
-                t.Inlines.Add(new System.Windows.Documents.Run(p.Regla) { FontFamily = Mono });
-                recordar.Content = t;
-                AutomationProperties.SetName(recordar, "No volver a preguntar por " + p.Regla);
-                cuerpo.Children.Add(recordar);
-            }
-
-            falta = Texto("Elige una opción en cada pregunta", 13, FontWeights.SemiBold, "Error", new Thickness(0, 12, 0, 0));
-            falta.Visibility = Visibility.Collapsed;
+            falta = Lista.Texto(p.Preguntas.Count > 1 ? "Elige una opción en cada pregunta" : "Elige una opción", 14, "Mal", FontWeights.SemiBold);
+            falta.Margin = new Thickness(16, 12, 16, 0); falta.Visibility = Visibility.Collapsed;
             cuerpo.Children.Add(falta);
-            cuerpo.Children.Add(Botones());
+
+            var si = Boton(p.TextoSi, true, Aceptar);
+            si.Margin = new Thickness(0, 12, 0, 0);
+            cuerpo.Children.Add(si);
+            if (p.TextoNo != null) cuerpo.Children.Add(Boton(p.TextoNo, false, () => Contestar(Decision.No)));
             raiz.Children.Add(cuerpo);
             return raiz;
         }
 
+        // Quién pide y qué. Pulsarla pliega y despliega, por si tapa algo; la flecha sale al pasar el ratón.
         UIElement Cabecera()
         {
-            var g = new DockPanel { Height = 36, LastChildFill = true };
-            plegar = new Button { Style = (Style)Application.Current.Resources["Icono"], Content = "\uE70E" };
-            plegar.Click += (s, e) => { plegadaPorMi = cuerpo.Visibility == Visibility.Visible; plegadaPorSitio = false; Plegar(plegadaPorMi); };
-            AutomationProperties.SetName(plegar, "Plegar");
-            plegar.ToolTip = "Plegar";
-            plegar.Margin = new Thickness(4, 0, -10, 0);
-            DockPanel.SetDock(plegar, Dock.Right);
-            g.Children.Add(plegar);
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            var figura = Figuras.Crear(p.App, 3, 34, Gesto.Pide, "Tinta");
+            figura.Width = p.App == "claude" ? 48 : 34;
+            figura.Margin = new Thickness(p.App == "claude" ? 0 : 7, 0, 0, 0);
+            figura.HorizontalAlignment = HorizontalAlignment.Left; figura.VerticalAlignment = VerticalAlignment.Center;
+            g.Children.Add(figura);
+            string que = p.Descripcion.Trim();
+            var t = Lista.Pila(Lista.Texto(p.Titulo, 17, "Tinta", FontWeights.SemiBold), que == "" ? null : Lista.Pequeno(que.Length <= 300 ? que : que.Substring(0, 300) + "…"));
+            Grid.SetColumn(t, 1);
+            g.Children.Add(t);
 
-            var figura = Figuras.Crear(p.App, 3, true);
-            if (figura != null)
+            plegar = Lista.Trazo("M5,12.5 L10,7.5 L15,12.5", 20, 1.75, "Suave");
+            plegar.RenderTransformOrigin = new Point(0.5, 0.5);
+            var fondo = new Border { Child = plegar, Padding = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 0, -6, 0), Opacity = 0 };
+            fondo.SetResourceReference(Border.BackgroundProperty, "Pulsado");
+            Grid.SetColumn(fondo, 1);
+            g.Children.Add(fondo);
+
+            cabecera = new Button { Style = Lista.Estilo("Cabecera"), Content = g };
+            cabecera.MouseEnter += (s, e) => fondo.Opacity = 1;
+            cabecera.MouseLeave += (s, e) => fondo.Opacity = cuerpo.Visibility == Visibility.Visible ? 0 : 1;
+            cabecera.Click += (s, e) => { if (!Quieta) return; plegadaPorMi = cuerpo.Visibility == Visibility.Visible; plegadaPorSitio = false; Plegar(plegadaPorMi); };
+            AutomationProperties.SetName(cabecera, p.Titulo);
+            return cabecera;
+        }
+
+        // De qué sesión viene: su título o, si no tiene, la carpeta. Lleva a ella.
+        UIElement FilaSesion()
+        {
+            string cual = p.Conversacion != "" ? p.Conversacion : string.Join("\\", p.Carpeta.Replace('/', '\\').TrimEnd('\\').Split('\\').Reverse().Take(2).Reverse());
+            if (cual == "" && p.TextoAbrir == null) return null;
+            if (cual == "") cual = p.Nombre;
+            string ayuda = string.Join("\n", new[] { p.TextoAbrir, cual, p.Carpeta }.Where(x => !string.IsNullOrEmpty(x)).Distinct());
+            FrameworkElement f;
+            if (p.TextoAbrir == null) f = Lista.Fila(Lista.Linea(Lista.Normal("Sesión"), Lista.Valor(cual)));
+            else
             {
-                figura.VerticalAlignment = VerticalAlignment.Center; figura.Margin = new Thickness(0, 0, 12, 0);
-                DockPanel.SetDock(figura, Dock.Left);
-                g.Children.Add(figura);
+                f = Lista.Ir("Sesión", cual, () =>
+                {
+                    if (!Quieta) return;
+                    p.Abrir();
+                    if (p.AbrirCierra) Contestar(Decision.Ninguna);     // Codex lo pregunta entonces en su ventana
+                });
+                AutomationProperties.SetName(f, p.TextoAbrir + ": " + cual);
             }
-
-            var n = Texto(p.Nombre, 15.5, FontWeights.Bold, "Texto", new Thickness(0, 0, 12, 0));
-            n.VerticalAlignment = VerticalAlignment.Center;
-            DockPanel.SetDock(n, Dock.Left);
-            g.Children.Add(n);
-
-            // De qué sesión viene: su título o, si no tiene, la carpeta
-            string corta = p.Conversacion != "" ? p.Conversacion : string.Join("\\", p.Carpeta.Replace('/', '\\').TrimEnd('\\').Split('\\').Reverse().Take(2).Reverse());
-            var c = Texto(corta, 12, FontWeights.Normal, "Suave", new Thickness(0, 0, 6, 0));
-            c.HorizontalAlignment = HorizontalAlignment.Right; c.VerticalAlignment = VerticalAlignment.Center;
-            c.TextWrapping = TextWrapping.NoWrap; c.TextTrimming = TextTrimming.CharacterEllipsis;
-            if (p.Carpeta != "") c.ToolTip = p.Carpeta;
-            g.Children.Add(c);
-            return g;
+            f.ToolTip = ayuda;
+            return f;
         }
 
         UIElement Bloque()
         {
             string s = p.Detalle.Replace("\r\n", "\n").TrimEnd();
-            var caja = new StackPanel();
-            var t = Texto(s.Length > MaxCaracteres ? s.Substring(0, MaxCaracteres) : s, p.Monoespaciado ? 13 : 14, FontWeights.Normal, "Texto", new Thickness(12));
-            if (p.Monoespaciado) t.FontFamily = Mono;
-            t.LineHeight = p.Monoespaciado ? 18 : 21;
+            var t = Lista.Texto("", p.Monoespaciado ? 14 : 15, "Tinta", FontWeights.Normal);
+            if (p.Monoespaciado) t.FontFamily = Lista.Mono;
+            Colorear(t, s.Length > MaxCaracteres ? s.Substring(0, MaxCaracteres) : s);
+            var caja = new StackPanel { Margin = new Thickness(16, 14, 16, 16) };
             caja.Children.Add(t);
             if (s.Length > MaxCaracteres)
-                caja.Children.Add(Texto("Faltan " + (s.Length - MaxCaracteres).ToString("N0") + " caracteres por enseñar. Míralo entero en " + p.Nombre + " antes de permitirlo",
-                    13, FontWeights.SemiBold, "Error", new Thickness(12, 0, 12, 12)));
-            var sv = new ScrollViewer { MaxHeight = p.Monoespaciado ? 220 : 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = caja, Focusable = false };
-            var b = new Border { CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 12, 0, 0), Child = sv };
-            b.SetResourceReference(Border.BackgroundProperty, "Bloque");
+            {
+                var m = Lista.Texto("Faltan " + (s.Length - MaxCaracteres).ToString("N0") + " caracteres por enseñar. Míralo entero en " + p.Nombre + " antes de permitirlo", 14, "Mal", FontWeights.SemiBold);
+                m.Margin = new Thickness(0, 12, 0, 0);
+                caja.Children.Add(m);
+            }
+            var sv = new ScrollViewer { MaxHeight = p.Monoespaciado ? 228 : 330, Content = caja };
             AutomationProperties.SetName(sv, "Detalle");
-            return b;
+            return sv;
         }
 
-        UIElement BloquePregunta(Pregunta q)
+        // En los cambios de un archivo: su ruta en gris, lo que se quita en rojo y lo que se pone en verde
+        void Colorear(TextBlock t, string s)
         {
-            var s = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
-            if (p.Preguntas.Count > 1) s.Children.Add(Texto(Traductor.Visible(q.Texto), 14, FontWeights.SemiBold, "Texto", new Thickness(0, 4, 0, 4)));
+            if (!p.EsCambio) { t.Text = s; return; }
+            var lineas = s.Split('\n');
+            Func<int, string> color = i => lineas[i].StartsWith("-") ? "Mal" : lineas[i].StartsWith("+") ? "Mas" : lineas[i].StartsWith("*** ") || i == 0 ? "Suave" : "Tinta";
+            for (int i = 0; i < lineas.Length;)
+            {
+                int desde = i;
+                string c = color(i);
+                while (i < lineas.Length && color(i) == c) i++;
+                var r = new Run(string.Join("\n", lineas.Skip(desde).Take(i - desde)) + (i < lineas.Length ? "\n" : ""));
+                r.SetResourceReference(TextElement.ForegroundProperty, c);
+                t.Inlines.Add(r);
+            }
+        }
+
+        UIElement FilaRecordar()
+        {
+            if (p.Regla == null) return null;
+            return recordar = Lista.Interruptor("No volver a preguntar", p.Regla, false, null);
+        }
+
+        void BloquePregunta(Pregunta q)
+        {
+            bool primera = cuerpo.Children.Count == 0;
+            if (p.Preguntas.Count > 1 || q.Varias)
+            {
+                string t = p.Preguntas.Count > 1 ? Traductor.Visible(q.Texto) : "Puedes elegir varias";
+                if (p.Preguntas.Count > 1 && q.Varias) t += " Puedes elegir varias.";
+                cuerpo.Children.Add(Lista.Rotulo(t, null, primera));
+                primera = true;
+            }
             var botones = new List<ToggleButton>();
             string grupo = Guid.NewGuid().ToString("N");
             foreach (var o in q.Opciones)
             {
                 ToggleButton b = q.Varias ? (ToggleButton)new CheckBox() : new RadioButton { GroupName = grupo };
-                b.Style = (Style)Application.Current.Resources["Opcion"];
-                b.Tag = o.Etiqueta;
-                if (!q.Varias) b.Uid = "una";   // una sola respuesta: círculo en vez de casilla
-                var c = new StackPanel();
-                c.Children.Add(Texto(Traductor.Visible(o.Etiqueta), 14, FontWeights.SemiBold, "Texto", new Thickness(0)));
-                if (o.Descripcion != "") c.Children.Add(Texto(Traductor.Visible(o.Descripcion), 13, FontWeights.Normal, "Suave", new Thickness(0, 2, 0, 0)));
-                b.Content = c;
+                b.Style = Lista.Estilo("Opcion"); b.Tag = o.Etiqueta;
+                if (q.Varias) b.Uid = "varias";     // cuadro en vez de círculo
+                b.Content = Lista.Pila(Lista.Normal(Traductor.Visible(o.Etiqueta)), o.Descripcion == "" ? null : Lista.Pequeno(Traductor.Visible(o.Descripcion)));
+                b.Checked += (s, e) => falta.Visibility = Visibility.Collapsed;
                 AutomationProperties.SetName(b, o.Etiqueta);
                 botones.Add(b);
-                s.Children.Add(b);
             }
             grupos.Add(new KeyValuePair<Pregunta, List<ToggleButton>>(q, botones));
-            return s;
+            cuerpo.Children.Add(new Grupo(botones.ToArray()) { Margin = new Thickness(0, primera ? 0 : 12, 0, 0) });
         }
 
-        UIElement Botones()
-        {
-            var w = new WrapPanel { Margin = new Thickness(0, 16, 0, 0) };
-            Poner(w, Boton(p.TextoSi, "Principal", () =>
-            {
-                foreach (var g in grupos)
-                {
-                    var marcadas = g.Value.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToArray();
-                    if (marcadas.Length == 0) { falta.Visibility = Visibility.Visible; r.Contestado.Clear(); return; }
-                    r.Contestado[g.Key.Texto] = string.Join(", ", marcadas);
-                }
-                r.Recordar = recordar != null && recordar.IsChecked == true;
-                Contestar(Decision.Si);
-            }));
-            if (p.TextoNo != null) Poner(w, Boton(p.TextoNo, "Secundario", () => Contestar(Decision.No)));
-            if (p.TextoAbrir != null) ((Button)w.Children[w.Children.Count - 1]).Margin = new Thickness(0, 0, 12, 0);
-            if (p.TextoAbrir != null) Poner(w, Boton(p.TextoAbrir, "Terciario", () =>
-            {
-                p.Abrir();
-                if (p.AbrirCierra) Contestar(Decision.Ninguna);
-            }));
-            return w;
-        }
+        Button Boton(string texto, bool principal, Action hacer) { return Lista.Orden(texto, principal, () => { if (Quieta) hacer(); }); }
 
-        // 12 de separación con el que va sin fondo; si no cabe y baja de línea, queda a ras de los demás
-        static void Poner(Panel w, Button b)
+        void Aceptar()
         {
-            b.Margin = new Thickness(0, 0, 8, 0);
-            w.Children.Add(b);
+            foreach (var g in grupos)
+            {
+                var marcadas = g.Value.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToArray();
+                if (marcadas.Length == 0) { falta.Visibility = Visibility.Visible; r.Contestado.Clear(); return; }
+                r.Contestado[g.Key.Texto] = string.Join(", ", marcadas);
+            }
+            r.Recordar = recordar != null && recordar.IsChecked == true;
+            Contestar(Decision.Si);
         }
 
         void Contestar(Decision d) { r.Decision = d; Close(); }
-
-        static string Recortar(string s, int n) { return s.Length <= n ? s : s.Substring(0, n) + "…"; }
 
         // ---------- comportamiento ----------
 
         void Plegar(bool si)
         {
             cuerpo.Visibility = si ? Visibility.Collapsed : Visibility.Visible;
-            plegar.Content = si ? "\uE70D" : "\uE70E";
-            AutomationProperties.SetName(plegar, si ? "Desplegar" : "Plegar");
-            plegar.ToolTip = si ? "Desplegar" : "Plegar";
+            plegar.RenderTransform = new RotateTransform(si ? 180 : 0);
+            ((UIElement)plegar.Parent).Opacity = si || cabecera.IsMouseOver ? 1 : 0;
             UpdateLayout();
             NoTocar();
         }

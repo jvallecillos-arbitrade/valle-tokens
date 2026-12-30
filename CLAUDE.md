@@ -8,6 +8,8 @@ App de Windows que se queda junto al reloj y enseña cuánto llevas gastado de l
 build.cmd
 ```
 
+La letra (Inter, `letra/*.ttf`, OFL) se mete en el exe como recurso `ValleTokens.g.resources` con `tools\MakeLetra.cs`: WPF la lee de ahí (`Lista.Letra`). El nombre del recurso tiene que ser el del exe.
+
 Usa el `csc.exe` de .NET Framework 4.x que trae Windows (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319`), sin SDK. Genera `bin\ValleTokens.exe` (un único archivo) y, si falta, crea `app.ico` con `tools\MakeIcon.cs`.
 
 **Solo C# 5:** nada de `$""`, `?.`, `nameof`, propiedades con `=>` ni inicializadores de propiedades automáticas.
@@ -22,7 +24,7 @@ Usa el `csc.exe` de .NET Framework 4.x que trae Windows (`%WINDIR%\Microsoft.NET
 
 ## Versiones y actualizaciones
 
-- Cada versión: subir `AssemblyVersion` y `AssemblyFileVersion` en `src/Program.cs` y añadir su entrada **arriba** de `Changelog.All` en `src/AboutForm.cs`.
+- Cada versión: subir `AssemblyVersion` y `AssemblyFileVersion` en `src/Program.cs` y añadir su entrada **arriba** de `Changelog.All` en `src/Changelog.cs`.
 - Se publica en GitHub (`jvallecillos-arbitrade/valle-tokens`, público) con la etiqueta `vX.Y.Z` igual a la versión y **`ValleTokens.exe` como archivo adjunto**.
 - `Updater` mira `releases/latest` cada 20 h (y desde el menú), descarga a `%TEMP%\ValleTokens actualización`, comprueba MZ + ProductName + FileVersion y lanza `/install /novedades`. El nuevo enseña un globo «Actualizado a la X».
 
@@ -40,13 +42,21 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 
 **Privacidad:** los tokens de sesión solo se leen en este equipo y solo se mandan al dominio oficial de cada servicio (y el de renovación, a Anthropic). Nunca se apuntan en el registro. A GitHub y a The Reset Index solo se les pide información pública, con User-Agent `ValleTokens/<versión>`.
 
+## Diseño («Lista»)
+
+- Elegido por Pascual entre varios bocetos. Todo sale de `src/Lista.cs`: una tarjeta de 360 de ancho con filas blancas agrupadas (`Grupo`), separadores **de lado a lado**, un solo botón principal por ventana y botones siempre del ancho de la tarjeta. No poner medidas ni colores sueltos en las ventanas: van en `Tema` y `Lista`.
+- Claro u oscuro según Windows: las ventanas siguen `AppsUseLightTheme` y los iconos del reloj `SystemUsesLightTheme` (la barra de tareas puede ir al revés que las aplicaciones).
+- Sin explicaciones en pantalla: lo que no hace falta para entender o decidir va en el texto que sale al pasar el ratón (`ToolTip`) o no va.
+- El color solo avisa: naranja (`Poco`) y rojo (`Mal`). Lo demás es tinta y grises; el único color de adorno es el bichito.
+- Todas las ventanas son transparentes (`AllowsTransparency`) con su propia sombra: al colocarlas hay que descontar `Lista.Sombra`.
+
 ## Permisos en una burbuja
 
 - Claude Code y Codex lanzan `ValleTokens.exe /permiso claude|codex` como hook `PermissionRequest`: la petición entra por la entrada estándar y la respuesta sale por la salida. Cada burbuja es su propio proceso (WPF) y se apilan por orden de llegada con una propiedad de ventana (`BurbujaPermisosOrden`).
 - **Regla de seguridad:** nunca decide sola. Ante cualquier fallo sale con código 0 y sin escribir nada, y la aplicación pregunta en su ventana. No cambiar esto.
 - Se aparta sin contestar si está en pausa, si es una sesión de Claude sin nadie delante (`claude -p`, `CLAUDE_CODE_SESSION_ATTENDED=0`) o si Codex usa su revisor automático (`approvals_reviewer` del último `turn_context` de la conversación).
-- En Claude, la burbuja y su ventana preguntan a la vez y vale lo primero. En Codex pregunta antes la burbuja; su ventana solo si se pulsa «Decidir en Codex». A Codex no se le puede devolver `updatedInput` ni `updatedPermissions`: rechaza la respuesta.
-- El menú pone y quita los hooks (`Conexion.Poner(permisos, terminadas)`) en `~\.claude\settings.json` y `~\.codex\hooks.json`, con copia `.antes-de-valletokens`. Codex exige confiar en cada hook desde sus ajustes, y otra vez si cambia la orden. Codex la pasa por PowerShell: con espacios en la ruta va como `& '…'`.
+- En Claude, la burbuja y su ventana preguntan a la vez y vale lo primero. En Codex pregunta antes la burbuja; su ventana solo si se pulsa la fila de la sesión. A Codex no se le puede devolver `updatedInput` ni `updatedPermissions`: rechaza la respuesta.
+- «Más» pone y quita los hooks (`Conexion.Poner(permisos, terminadas)`) en `~\.claude\settings.json` y `~\.codex\hooks.json`, con copia `.antes-de-valletokens`. Codex exige confiar en cada hook desde sus ajustes, y otra vez si cambia la orden. Codex la pasa por PowerShell: con espacios en la ruta va como `& '…'`.
 - Lo que no pasa por un hook se recoge de los avisos de Windows (`wpndatabase.db`, solo lectura): en Claude, los que llevan `tag=permission-`; en Codex, los `scenario="reminder"`.
 - Lo que comparten el icono y los hooks va en `%USERPROFILE%\.valletokens`, no en AppData: Claude y Codex son MSIX y sus procesos escriben ahí en una copia aparte.
 - Pruebas: pasar siempre `/permiso…` o `/terminada…` literales. Con otra orden el exe ofrece instalarse, y Git Bash convierte `/terminadas` en una ruta si no se pone `MSYS_NO_PATHCONV=1`.
@@ -64,7 +74,7 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 ## Reinicios extra
 
 - `src/Reinicios.cs` lee `https://theresetcompany.ai/api/v1/resets.json` (gratis y sin clave; condiciones en `/api`). Desactivado de serie (`resets` en `config.txt`).
-- **Condiciones de uso, no quitarlas:** citar «Datos de The Reset Index» con enlace (va en el pie de la ventana), respetar `check_again_after`, mandar `If-None-Match`, no añadir `?` a la dirección y no presentar `estimate` como una promesa («Quizá haya otro»).
+- **Condiciones de uso, no quitarlas:** citar «Datos de The Reset Index» con enlace (va en la fila del reinicio de la ventana del uso, en «Más» y en los avisos), respetar `check_again_after`, mandar `If-None-Match`, no añadir `?` a la dirección y no presentar `estimate` como una promesa («Quizá haya otro»).
 - `last.type`: `automatic` se aplica solo; `banked` hay que activarlo y caduca, así que nunca decir que sigue disponible.
 - Los avisos usan la ventana de `Terminadas` (`<app>-reinicio.json`). Lo ya avisado se apunta en `resets.<app>.last` y `resets.<app>.next`; lo que había al activarlo y lo de hace más de un día no se avisa.
 - Los enlaces vienen de fuera: solo se abren los `https` (`SoloWeb`).
@@ -74,21 +84,23 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 
 `VALLETOKENS_TEST=<carpeta> ValleTokens.exe` consulta de verdad Claude y Codex, cuenta los tokens y guarda en la carpeta:
 - `datos.txt` (lo leído, tiempos y la Claude Code encontrada; sin tokens ni correos),
-- `ventana.png` y `ventana-150.png` (con los datos reales, al 100 % y 150 %),
-- `ejemplo.png` (datos inventados con naranja y rojo) y `ejemplo-sin-sesion.png`,
-- `iconos.png` (el icono del reloj a 16, 20, 24 y 32 px sobre barra oscura y clara).
+- `ventana*.png`, `mas*.png` y `novedades*.png` (con los datos reales, en claro y oscuro; `ventana-150.png`, al 150 %),
+- `ejemplo.png` (datos inventados con naranja, rojo y un reinicio anunciado) y `ejemplo-sin-sesion.png`,
+- `iconos.png` (los dos iconos del reloj a 16, 20, 24 y 32 px sobre barra oscura y clara; la última pareja, esperando respuesta).
 
 ## Estructura
 
 - `src/Program.cs`: arranque (una sola instancia con el mutex `Local\ValleTokens.Instancia`; si ya hay una, le pide que enseñe la ventana con `Local\ValleTokens.Mostrar`), `/install`, `/uninstall`, `/portable`, `/novedades`, `/bienvenida`, versión y `Tests`.
 - `src/Usage.cs`: `Limit`, `ServiceState`, JSON (`J`, con `JavaScriptSerializer`), `Http`, `ClaudeSource`, `DesktopHistory`, `CodexSource` y `ClaudeTokens`.
-- `src/TrayApp.cs`: icono (`NotifyIcon` con menú nativo `ContextMenu`), consulta cada 5 min (`refresh.minutes`) en otro hilo, al abrir la ventana si los datos tienen más de 1 min y al volver de suspensión; si falla, se siguen viendo los últimos datos buenos. Código de color por lo que **queda** de cada límite (`Look.LevelOf`): amarillo ≤ 20 %, naranja ≤ 10 %, rojo ≤ 5 % (`color.amarillo`, `color.naranja`, `color.rojo` en `config.txt`); se usa en las barras, el porcentaje y el icono. Aviso con globo cada vez que un límite cambia de color (una vez por color, límite y ventana, `alerts.sent`). `TrayIcon` dibuja lo gastado del límite más alto, o lo que queda si `icon.show=queda` (se elige con el clic derecho); sobre amarillo el número va en negro. `TrayPromote` pone el icono a la vista en Windows 11 una sola vez si el usuario no ha decidido nada (`HKCU\Control Panel\NotifyIconSettings\*\IsPromoted`).
-- `src/Popup.cs`: la ventana junto al reloj, dibujada a mano (`Look.Render`) en píxeles reales: la app es **PerMonitorV2** (`app.manifest`) y la escala sale del monitor donde está el ratón. Se cierra al perder el foco o con Esc; F5 actualiza. Esquinas redondeadas de Windows 11 con DWM.
-- `src/AboutForm.cs`: `Changelog` y la ventana Acerca de (se crea con escala de sistema, `Native.WithSystemDpi`, porque WinForms no se lleva bien con PerMonitorV2).
-- `src/Flotante.cs`: lo común de las burbujas (ventana WPF, estilos con los colores de `Look`, colocación, medio segundo sin aceptar clics al salir o moverse). `src/Figuras.cs`: el bichito de Claude (dibujado por puntos, igual que en Claude Code) y el icono de Codex (el de la app instalada), con sus gestos; `Figuras.Pintar` para la ventana del uso. `src/Terminadas.cs`: el aviso de sesión terminada.
+- `src/TrayApp.cs`: un icono por programa (`Icono`, con `NotifyIcon` y un menú nativo de tres órdenes: Abrir, Más y Salir), consulta cada 5 min (`refresh.minutes`) en otro hilo, al abrir la ventana si los datos tienen más de 1 min y al volver de suspensión; si falla, se siguen viendo los últimos datos buenos. Claude se crea siempre primero: Windows recuerda si un icono está a la vista por su número de orden. Cada icono sale solo si existe la carpeta de su programa. Aviso con globo al 20, 10 y 5 % de lo que queda (`color.amarillo`, `color.naranja`, `color.rojo` en `config.txt`; una vez por paso, límite y ventana, `alerts.sent`).
+  - `TrayIcon` dibuja sobre un cuadro de 16: la figura entera, la barra de lo que queda (tinta; naranja ≤ 20 %, roja ≤ 5 %) y un punto rojo si ese programa tiene una burbuja sin contestar (`Win.Esperando`, cada segundo). Se guarda como `.ico` porque `GetHicon` oscurece lo que es medio transparente.
+  - `TrayPromote` pone los dos iconos a la vista en Windows 11 una sola vez si el usuario no ha decidido nada (`HKCU\Control Panel\NotifyIconSettings\*\IsPromoted`).
+- `src/Popup.cs`: la ventana del uso (WPF, dentro del bucle de WinForms del icono), con tres páginas: Uso, Más y Novedades. Ocupa todo el alto de la pantalla en transparente, con la tarjeta pegada al reloj, para poder crecer sin moverse. Solo se repinta si cambia lo que enseña. Se cierra al perder el foco o con Esc; F5 actualiza.
+- `src/Look.cs`: textos y niveles (`LevelOf`, horas, porcentajes). `src/Changelog.cs`: las novedades.
+- `src/Lista.cs`: el diseño (ver «Diseño»). `src/Flotante.cs`: lo común de las burbujas (colocación, medio segundo sin aceptar clics al salir o moverse). `src/Figuras.cs`: el bichito de Claude (dibujado por puntos, igual que en Claude Code) y el icono de Codex (el de la app instalada; si es de un solo color se tiñe), con sus gestos. `src/Terminadas.cs`: el aviso de sesión terminada.
 - `src/Permisos.cs` (hook y lectura de peticiones), `src/PermisosBurbuja.cs` (la ventana), `src/PermisosAvisos.cs` (avisos de Windows) y `src/PermisosConexion.cs` (hooks en los ajustes).
 - `src/Installer.cs`, `src/Updater.cs`: instalación y actualizaciones.
-- `src/Log.cs`: registro (`%APPDATA%\ValleTokens\registro.txt`) y `Settings` (`config.txt`: `refresh.minutes`, `alerts`, `autostart`, `update.auto`, `update.lastCheck`, `tray.promoted`).
+- `src/Log.cs`: registro (`%APPDATA%\ValleTokens\registro.txt`) y `Settings` (`config.txt`: `refresh.minutes`, `alerts`, `autostart`, `update.auto`, `update.lastCheck`, `tray.promoted2`).
 
 ## Notas
 

@@ -7,10 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Threading;
 using Dic = System.Collections.Generic.Dictionary<string, object>;
 
 namespace ValleTokens
@@ -316,16 +313,19 @@ namespace ValleTokens
 
         public static void Probar()
         {
-            Guardar(new Fin { App = "claude", Sesion = "prueba", Titulo = "Sesión de prueba", Texto = "Aquí verás cómo empieza su respuesta o lo que te pregunta", Transcripcion = "", Cuando = DateTime.UtcNow });
+            Guardar(new Fin { App = "claude", Sesion = "prueba", Titulo = "Sesión de prueba", Texto = "Aquí verás cómo empieza su respuesta o lo que te pregunta.", Transcripcion = "", Cuando = DateTime.UtcNow });
         }
     }
 
     class VentanaTerminadas : Flotante
     {
-        const int AnchoFigura = 48;
+        const int Marco = 88;       // lo que ocupa la tarjeta sin las filas: márgenes y botón
         readonly Func<List<Fin>> leer;
-        readonly StackPanel filas = new StackPanel();
+        readonly Grupo grupo = new Grupo();
+        readonly Dictionary<string, FrameworkElement> filas = new Dictionary<string, FrameworkElement>();
         readonly ScrollViewer marco;
+        readonly StackPanel todo = new StackPanel();
+        List<Fin> ahora = new List<Fin>();
         string pintado = "";
 
         public static void Abrir(List<Fin> l, Func<List<Fin>> leer)
@@ -334,12 +334,17 @@ namespace ValleTokens
             app.Run(new VentanaTerminadas(l, leer));
         }
 
+        // Para las pruebas: la tarjeta, sin abrir la ventana
+        public static FrameworkElement Muestra(List<Fin> l) { var v = new VentanaTerminadas(l, () => l); var x = (FrameworkElement)v.Content; v.Content = null; return x; }
+
         // Siempre debajo de los permisos, que son los que bloquean
-        VentanaTerminadas(List<Fin> l, Func<List<Fin>> leer) : base("Avisos de ValleTokens", long.MaxValue)
+        VentanaTerminadas(List<Fin> l, Func<List<Fin>> leer) : base("Avisos de ValleTokens", long.MaxValue, null)
         {
             this.leer = leer;
-            marco = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = filas, Focusable = false };
-            Content = marco;
+            marco = new ScrollViewer { Content = grupo };
+            Lista.BarraAlMargen(marco, grupo);
+            todo.Children.Add(marco);
+            Content = Lista.Tarjeta(todo);
             Pintar(l);
         }
 
@@ -349,119 +354,76 @@ namespace ValleTokens
         {
             double hueco = (limite - y) / Escala;
             // Sin sitio ni para una, espera escondida a que se contesten los permisos
-            Visibility = hueco < 120 && delante > 0 ? Visibility.Hidden : Visibility.Visible;
-            marco.MaxHeight = Math.Max(120, hueco);
+            Visibility = hueco < Marco + 92 && delante > 0 ? Visibility.Hidden : Visibility.Visible;
+            marco.MaxHeight = Math.Max(92, hueco - Marco);
         }
 
         void Pintar(List<Fin> l)
         {
             if (l.Count == 0) { Close(); return; }
             string clave = string.Join("|", l.Select(f => f.Clave));
-            if (clave != pintado)
-            {
-                if (pintado != "") NoTocar();
-                pintado = clave;
-                // Las que siguen conservan su fila, para no reiniciar el gesto de su figura
-                var antes = filas.Children.OfType<Fila>().ToDictionary(x => x.Fin.Clave);
-                filas.Children.Clear();
-                foreach (var f in l)
-                {
-                    Fila x;
-                    if (!antes.TryGetValue(f.Clave, out x)) x = new Fila(f, this);
-                    x.Separada = filas.Children.Count > 0;
-                    filas.Children.Add(x);
-                }
-            }
-            foreach (Fila x in filas.Children) x.Reloj();
+            if (clave == pintado) return;
+            if (pintado != "") NoTocar();
+            pintado = clave; ahora = l;
+            // Las que siguen conservan su fila, para no reiniciar el gesto de su figura
+            foreach (var k in filas.Keys.Except(l.Select(f => f.Clave)).ToList()) filas.Remove(k);
+            foreach (var f in l) if (!filas.ContainsKey(f.Clave)) filas[f.Clave] = Fila(f);
+            grupo.Poner(l.Select(f => (UIElement)filas[f.Clave]));
+            if (todo.Children.Count > 1) todo.Children.RemoveAt(1);
+            var quitar = Lista.Orden(l.Count == 1 ? "Quitar" : "Quitar todos", false, () => Olvidar(ahora));
+            quitar.Margin = new Thickness(0, 12, 0, 0);
+            todo.Children.Add(quitar);
         }
 
         void Ir(Fin f)
         {
             if (!Quieta) return;
-            if (f.Web != "") System.Diagnostics.Process.Start(f.Web);
+            if (f.Web != "") Process.Start(f.Web);
             else if (f.Escritorio) Win.Abrir(Peticion.EnlaceA(f.App, f.Sesion), f.App == "codex" ? Peticion.AumidCodex : Peticion.AumidClaude);
             else if (f.Ventana != 0 && Win.Existe(new IntPtr(f.Ventana))) Win.TraerDelante(new IntPtr(f.Ventana));
-            Olvidar(f);
+            Olvidar(new List<Fin> { f });
         }
 
-        void Olvidar(Fin f)
+        void Olvidar(List<Fin> l)
         {
             if (!Quieta) return;
-            Terminadas.Quitar(f);
+            foreach (var f in l) Terminadas.Quitar(f);
             Pintar(leer());
         }
 
-        class Fila : Border
+        // Toda la fila lleva a la sesión, como cualquier notificación
+        FrameworkElement Fila(Fin f)
         {
-            public readonly Fin Fin;
-            readonly TextBlock hora;
-
-            public bool Separada { set { BorderThickness = new Thickness(0, value ? 1 : 0, 0, 0); } }
-            public void Reloj() { hora.Text = Look.Ago(Fin.Cuando.ToLocalTime()); }
-
-            public Fila(Fin f, VentanaTerminadas v)
+            bool sitio = f.Escritorio || f.Ventana != 0 || f.Web != "";
+            string dice = f.Reinicio ? f.Texto : f.Fallo ? (f.Texto == "" ? "Se ha parado por un error." : "Se ha parado. " + f.Texto) : ("Ha terminado. " + f.Texto).Trim();
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var figura = Figuras.Crear(f.App, 2, 24, Gesto.Termina, "Tinta");
+            figura.HorizontalAlignment = HorizontalAlignment.Left; figura.VerticalAlignment = VerticalAlignment.Center;
+            if (f.App == "codex") figura.Margin = new Thickness(4, 0, 0, 0);
+            g.Children.Add(figura);
+            var t = Lista.Pequeno(dice);
+            t.TextTrimming = TextTrimming.CharacterEllipsis; t.MaxHeight = t.LineHeight * (f.Reinicio ? 5 : 3);
+            var textos = Lista.Pila(Lista.Texto(f.Titulo, 17, "Tinta", FontWeights.SemiBold), t);
+            Grid.SetColumn(textos, 1);
+            g.Children.Add(textos);
+            FrameworkElement x;
+            if (sitio)
             {
-                Fin = f;
-                bool sitio = f.Escritorio || f.Ventana != 0 || f.Web != "";
-                Padding = new Thickness(18, 14, 10, 14);
-                SetResourceReference(BorderBrushProperty, "Linea");
-                SetResourceReference(BackgroundProperty, "Fondo");
-
-                var g = new Grid();
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(AnchoFigura + 14) });
-                g.ColumnDefinitions.Add(new ColumnDefinition());
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var figura = Figuras.Crear(f.App, 3, false);
-                if (figura != null)
-                {
-                    figura.HorizontalAlignment = HorizontalAlignment.Center; figura.VerticalAlignment = VerticalAlignment.Top;
-                    figura.Margin = new Thickness(0, 4, 14, 0);
-                    g.Children.Add(figura);
-                }
-
-                var c = new StackPanel();
-                Grid.SetColumn(c, 1);
-                var t = Texto("", 15, FontWeights.Normal, "Texto", new Thickness(0));
-                t.Inlines.Add(new System.Windows.Documents.Run(f.Titulo) { FontWeight = FontWeights.SemiBold });
-                if (!f.Reinicio) t.Inlines.Add(f.Fallo ? " se ha parado" : " ha terminado");
-                c.Children.Add(t);
-                if (f.Texto != "")
-                {
-                    var r = Texto(f.Texto, 13, FontWeights.Normal, f.Fallo ? "Error" : "Suave", new Thickness(0, 3, 0, 0));
-                    r.LineHeight = 18; r.MaxHeight = f.Reinicio ? 72 : 36; r.TextTrimming = TextTrimming.CharacterEllipsis;
-                    c.Children.Add(r);
-                }
-                var pie = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
-                hora = Texto("", 12, FontWeights.Normal, "Suave", new Thickness(0));
-                hora.VerticalAlignment = VerticalAlignment.Center;
-                if (sitio)
-                {
-                    var abrir = v.Boton(f.Reinicio ? "Ver el anuncio" : f.Escritorio ? "Abrir en " + f.Nombre : "Ir a su ventana", "Enlace", () => v.Ir(f));
-                    AutomationProperties.SetName(abrir, f.Reinicio ? "Ver el anuncio: " + f.Titulo : "Abrir " + f.Titulo + " en " + f.Nombre);
-                    DockPanel.SetDock(abrir, Dock.Left);
-                    pie.Children.Add(abrir);
-                    hora.Margin = new Thickness(14, 1, 0, 0);   // 1: misma línea de base que el enlace
-                }
-                pie.Children.Add(hora);
-                c.Children.Add(pie);
-                g.Children.Add(c);
-
-                var x = v.Boton("\uE711", "Icono", () => v.Olvidar(f));
-                x.VerticalAlignment = VerticalAlignment.Top; x.Margin = new Thickness(6, -6, 0, 0);
-                x.ToolTip = "Quitar aviso";
-                AutomationProperties.SetName(x, "Quitar el aviso de " + f.Titulo);
-                Grid.SetColumn(x, 2);
-                g.Children.Add(x);
-                Child = g;
-
-                if (!sitio) return;
-                // Toda la fila abre la sesión, como cualquier notificación
-                Cursor = Cursors.Hand;
-                MouseEnter += (s, e) => SetResourceReference(BackgroundProperty, "FilaEncima");
-                MouseLeave += (s, e) => SetResourceReference(BackgroundProperty, "Fondo");
-                MouseLeftButtonUp += (s, e) => v.Ir(f);
+                var fl = Lista.Flecha();
+                fl.Margin = new Thickness(12, 0, 0, 0);
+                Grid.SetColumn(fl, 2);
+                g.Children.Add(fl);
+                x = Lista.Ir((f.Reinicio ? "Ver el anuncio: " : "Abrir en " + f.Nombre + ": ") + f.Titulo + ". " + dice, g, () => Ir(f));
+                ((Button)x).Padding = new Thickness(16, 14, 16, 14);
             }
+            else x = new Border { Padding = new Thickness(16, 14, 16, 14), Child = g };
+            // Desde cuándo está ahí, al pasar el ratón
+            x.ToolTip = "";
+            x.ToolTipOpening += (s, e) => x.ToolTip = J.Cap(Look.Ago(f.Cuando.ToLocalTime()));
+            return x;
         }
     }
 }
