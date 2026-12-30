@@ -182,7 +182,7 @@ namespace ValleTokens
             if (Pendientes().Any(EnSuPunto)) Process.Start(Conexion.Exe, OrdenVentana);
         }
 
-        // Codex tarda un momento en marcar la conversación como no leída: antes de eso no se sabe si ya la ha visto
+        // Codex tarda un momento en apuntar lo que hace: antes de eso no se sabe si ya la ha visto
         static bool EnSuPunto(Fin f) { return f.App != "codex" || f.Reinicio || (DateTime.UtcNow - f.Cuando).TotalSeconds > 3; }
 
         // Las que faltan por ver. Quita las que ya no hacen falta: vistas, retomadas o de otro día.
@@ -194,8 +194,11 @@ namespace ValleTokens
                 Fin f = Leer(ruta);
                 if (f == null) continue;
                 bool vieja = (DateTime.UtcNow - f.Cuando).TotalHours > 12;
-                if (vieja || !f.Reinicio && (Permisos.EnPausa("terminadas") || EnSuPunto(f) && LaEstaViendo(f) || Retomada(f))) Quitar(f);
-                else l.Add(f);
+                string porque = vieja ? "caducada" : f.Reinicio ? "" : Permisos.EnPausa("terminadas") ? "en pausa" :
+                    EnSuPunto(f) && LaEstaViendo(f) ? "vista" : Retomada(f) ? "retomada" : "";
+                if (porque == "") { l.Add(f); continue; }
+                Quitar(f);
+                Registro.Anotar(f.App, f.Sesion, porque, "");
             }
             return l.OrderByDescending(f => f.Cuando).ToList();
         }
@@ -231,19 +234,32 @@ namespace ValleTokens
             Win.Delante(out titulo, out programa);
             // La aplicación de Claude pone en su ventana el título de la sesión que enseña
             if (f.App == "claude") return programa.EndsWith(@"\claude.exe", StringComparison.OrdinalIgnoreCase) && f.Titulo != "" && titulo.StartsWith(f.Titulo + " ", StringComparison.Ordinal);
-            return programa.IndexOf(@"\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) >= 0 && !SinLeerEnCodex(f.Sesion);
+            return programa.IndexOf(@"\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) >= 0 && VistaEnCodex(f.Sesion);
         }
 
-        // Codex apunta qué conversaciones están sin leer. Si algún día cambia, se da por vista al entrar en Codex.
-        static bool SinLeerEnCodex(string sesion)
+        // Codex apunta qué conversación tiene abierta y cuáles están sin leer. Hacen falta las dos cosas: tarda unos segundos
+        // en guardar lo que está sin leer. Si algún día cambia y no se entiende, el aviso se queda: mejor que sobre a que falte.
+        static bool VistaEnCodex(string sesion)
         {
             try
             {
-                string ruta = Path.Combine(CodexSource.Dir, ".codex-global-state.json");
-                using (var f = Abrir(ruta)) using (var r = new StreamReader(f, Encoding.UTF8))
+                string ruta = Path.Combine(CodexSource.Dir, ".codex-global-state.sqlite");
+                if (File.Exists(ruta))
                 {
-                    var estado = J.Obj(J.Parse(r.ReadToEnd()), "electron-thread-read-state-v1");
-                    return J.Serialize(J.Obj(estado, "unreadByIdentity")).Contains(sesion);
+                    bool abierta = false, sinLeer = false;
+                    bool bien = Sqlite.Consultar(ruta, "SELECT key, value FROM settings WHERE key IN ('desktop-last-route-v1','electron-thread-read-state-v1')", f =>
+                    {
+                        string valor = f.Texto(1);
+                        if (f.Texto(0) == "electron-thread-read-state-v1") sinLeer |= valor.Contains(sesion);
+                        else abierta |= Regex.IsMatch(valor, "(^|\"route\":)\"[^\"]*" + Regex.Escape(sesion));
+                    });
+                    return bien && abierta && !sinLeer;
+                }
+                // Las versiones de antes de diciembre de 2026 lo guardaban en un JSON, sin la conversación abierta
+                using (var f = Abrir(Path.Combine(CodexSource.Dir, ".codex-global-state.json"))) using (var r = new StreamReader(f, Encoding.UTF8))
+                {
+                    var leido = J.Obj(J.Obj(J.Parse(r.ReadToEnd()), "electron-thread-read-state-v1"), "unreadByIdentity");
+                    return leido != null && !J.Serialize(leido).Contains(sesion);
                 }
             }
             catch (Exception) { return false; }
