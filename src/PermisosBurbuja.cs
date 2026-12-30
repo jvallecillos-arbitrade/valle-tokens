@@ -58,14 +58,14 @@ namespace ValleTokens
             cuerpo = new StackPanel();
             cuerpo.Children.Add(marco);
 
-            falta = Lista.Texto("Elige una opción", 14, "Mal", FontWeights.SemiBold);
-            falta.Margin = new Thickness(16, 12, 16, 0); falta.Visibility = Visibility.Collapsed;
+            falta = Lista.Texto("Elige una opción", Lista.Letrita, "Mal", FontWeights.SemiBold);
+            falta.Margin = new Thickness(12, 8, 12, 0); falta.Visibility = Visibility.Collapsed;
             cuerpo.Children.Add(falta);
 
             var botones = new List<Button>();
             if (p.TextoSi != null) botones.Add(Boton(p.TextoSi, true, Aceptar));
             if (p.TextoNo != null) botones.Add(Boton(p.TextoNo, false, () => Contestar(p.SoloAviso ? Decision.Ninguna : Decision.No)));
-            if (botones.Count > 0) botones[0].Margin = new Thickness(0, 12, 0, 0);
+            if (botones.Count > 0) botones[0].Margin = new Thickness(0, 8, 0, 0);
             foreach (var b in botones) cuerpo.Children.Add(b);
             raiz.Children.Add(cuerpo);
             Plegar(false);
@@ -76,15 +76,15 @@ namespace ValleTokens
         UIElement Cabecera()
         {
             var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
             g.ColumnDefinitions.Add(new ColumnDefinition());
-            var figura = Figuras.Crear(p.App, 3, 34, Gesto.Pide, "Tinta");
-            figura.Width = p.App == "claude" ? 48 : 34;
-            figura.Margin = new Thickness(p.App == "claude" ? 0 : 7, 0, 0, 0);
+            var figura = Figuras.Crear(p.App, 2, 24, Gesto.Pide, "Tinta");
+            figura.Width = p.App == "claude" ? 32 : 24;
+            figura.Margin = new Thickness(p.App == "claude" ? 0 : 4, 0, 0, 0);
             figura.HorizontalAlignment = HorizontalAlignment.Left; figura.VerticalAlignment = VerticalAlignment.Center;
             g.Children.Add(figura);
             string que = p.Descripcion.Trim();
-            textos = (FrameworkElement)Lista.Pila(Lista.Texto(p.Titulo, 17, "Tinta", FontWeights.SemiBold), que == "" ? null : Lista.Pequeno(que.Length <= 300 || p.Pregunta != null ? que : que.Substring(0, 300) + "…"));
+            textos = (FrameworkElement)Lista.Pila(Lista.Texto(p.Titulo, Lista.Titulo, "Tinta", FontWeights.SemiBold), que == "" ? null : Lista.Pequeno(que.Length <= 300 || p.Pregunta != null ? que : que.Substring(0, 300) + "…"));
             Grid.SetColumn(textos, 1);
             g.Children.Add(textos);
 
@@ -92,13 +92,13 @@ namespace ValleTokens
             cabecera.Click += (s, e) => { if (Quieta) { PonerPrimera(); Plegar(false); } };
             AutomationProperties.SetName(cabecera, p.Titulo);
 
-            var quitar = new Button { Style = Lista.Estilo("Icono"), Content = Lista.Trazo("M5.5,5.5 L14.5,14.5 M14.5,5.5 L5.5,14.5", 20, 1.75, "Suave") };
+            var quitar = new Button { Style = Lista.Estilo("Icono"), Content = Lista.Trazo("M5.5,5.5 L14.5,14.5 M14.5,5.5 L5.5,14.5", 16, 2, "Suave") };
             quitar.Click += (s, e) => { if (Quieta) Contestar(Decision.Ninguna); };
             quitar.ToolTip = p.AbrirCierra ? "Quitar. Te lo preguntará " + p.Nombre : "Quitar. Te sigue esperando en " + p.Nombre;
             AutomationProperties.SetName(quitar, "Quitar");
-            abrir = Lista.Trazo("M5,7.5 L10,12.5 L15,7.5", 20, 1.75, "Suave");
+            abrir = Lista.Trazo("M5,7.5 L10,12.5 L15,7.5", 16, 2, "Suave");
             abrir.IsHitTestVisible = false;
-            var derecha = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 0, 0) };
+            var derecha = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 5, 0, 0) };
             derecha.Children.Add(abrir); derecha.Children.Add(quitar);
             var todo = new Grid();
             todo.Children.Add(cabecera); todo.Children.Add(derecha);
@@ -132,18 +132,18 @@ namespace ValleTokens
         UIElement Bloque()
         {
             string s = p.Detalle.Replace("\r\n", "\n").TrimEnd();
-            var t = Lista.Texto("", p.Monoespaciado ? 14 : 15, "Tinta", FontWeights.Normal);
+            var t = Lista.Texto("", p.Monoespaciado ? Lista.Letrita : Lista.Letra_, "Tinta", FontWeights.Normal);
             if (p.Monoespaciado) t.FontFamily = Lista.Mono;
             Colorear(t, s.Length > MaxCaracteres ? s.Substring(0, MaxCaracteres) : s);
-            var caja = new StackPanel { Margin = new Thickness(16, 14, 16, 16) };
+            var caja = new StackPanel { Margin = new Thickness(12, 9, 12, 10) };
             caja.Children.Add(t);
             if (s.Length > MaxCaracteres)
             {
-                var m = Lista.Texto("Faltan " + (s.Length - MaxCaracteres).ToString("N0") + " caracteres por enseñar. Míralo entero en " + p.Nombre + " antes de permitirlo", 14, "Mal", FontWeights.SemiBold);
-                m.Margin = new Thickness(0, 12, 0, 0);
+                var m = Lista.Texto("Faltan " + (s.Length - MaxCaracteres).ToString("N0") + " caracteres por enseñar. Míralo entero en " + p.Nombre + " antes de permitirlo", Lista.Letrita, "Mal", FontWeights.SemiBold);
+                m.Margin = new Thickness(0, 8, 0, 0);
                 caja.Children.Add(m);
             }
-            var sv = new ScrollViewer { MaxHeight = p.Monoespaciado ? 228 : 330, Content = caja };
+            var sv = new ScrollViewer { MaxHeight = p.Monoespaciado ? 190 : 280, Content = caja };
             AutomationProperties.SetName(sv, "Detalle");
             return sv;
         }
@@ -185,7 +185,7 @@ namespace ValleTokens
                 AutomationProperties.SetName(b, o.Etiqueta);
                 opciones.Add(b);
             }
-            donde.Children.Add(new Grupo(opciones.ToArray()) { Margin = new Thickness(0, p.Pregunta.Varias || donde.Children.Count == 0 ? 0 : 12, 0, 0) });
+            donde.Children.Add(new Grupo(opciones.ToArray()) { Margin = new Thickness(0, p.Pregunta.Varias || donde.Children.Count == 0 ? 0 : 8, 0, 0) });
         }
 
         Button Boton(string texto, bool principal, Action hacer) { return Lista.Orden(texto, principal, () => { if (Quieta) hacer(); }); }
@@ -212,7 +212,7 @@ namespace ValleTokens
             cuerpo.Visibility = si ? Visibility.Collapsed : Visibility.Visible;
             abrir.Visibility = si ? Visibility.Visible : Visibility.Collapsed;
             cabecera.IsHitTestVisible = cabecera.Focusable = si;
-            textos.Margin = new Thickness(0, 0, si ? 60 : 36, 0);
+            textos.Margin = new Thickness(0, 0, si ? 44 : 26, 0);
             UpdateLayout();
             NoTocar();
         }

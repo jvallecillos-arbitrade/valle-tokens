@@ -319,7 +319,7 @@ namespace ValleTokens
 
     class VentanaTerminadas : Flotante
     {
-        const int Marco = 88;       // lo que ocupa la tarjeta sin las filas: márgenes y botón
+        const int Marco = 60;       // lo que ocupa la tarjeta sin las filas: márgenes y botón
         readonly Func<List<Fin>> leer;
         readonly Grupo grupo = new Grupo();
         readonly Dictionary<string, FrameworkElement> filas = new Dictionary<string, FrameworkElement>();
@@ -354,8 +354,8 @@ namespace ValleTokens
         {
             double hueco = (limite - y) / Escala;
             // Sin sitio ni para una, espera escondida a que se contesten los permisos
-            Visibility = hueco < Marco + 92 && delante > 0 ? Visibility.Hidden : Visibility.Visible;
-            marco.MaxHeight = Math.Max(92, hueco - Marco);
+            Visibility = hueco < Marco + 70 && delante > 0 ? Visibility.Hidden : Visibility.Visible;
+            marco.MaxHeight = Math.Max(70, hueco - Marco);
         }
 
         void Pintar(List<Fin> l)
@@ -371,14 +371,14 @@ namespace ValleTokens
             grupo.Poner(l.Select(f => (UIElement)filas[f.Clave]));
             if (todo.Children.Count > 1) todo.Children.RemoveAt(1);
             var quitar = Lista.Orden(l.Count == 1 ? "Quitar" : "Quitar todos", false, () => Olvidar(ahora));
-            quitar.Margin = new Thickness(0, 12, 0, 0);
+            quitar.Margin = new Thickness(0, 8, 0, 0);
             todo.Children.Add(quitar);
         }
 
         void Ir(Fin f)
         {
             if (!Quieta) return;
-            if (f.Web != "") Process.Start(f.Web);
+            if (f.Web != "") Win.Lanzar(new ProcessStartInfo(f.Web));
             else if (f.Escritorio) Win.Abrir(Peticion.EnlaceA(f.App, f.Sesion), f.App == "codex" ? Peticion.AumidCodex : Peticion.AumidClaude);
             else if (f.Ventana != 0 && Win.Existe(new IntPtr(f.Ventana))) Win.TraerDelante(new IntPtr(f.Ventana));
             Olvidar(new List<Fin> { f });
@@ -397,29 +397,29 @@ namespace ValleTokens
             bool sitio = f.Escritorio || f.Ventana != 0 || f.Web != "";
             string dice = f.Reinicio ? f.Texto : f.Fallo ? (f.Texto == "" ? "Se ha parado por un error." : "Se ha parado. " + f.Texto) : ("Ha terminado. " + f.Texto).Trim();
             var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
             g.ColumnDefinitions.Add(new ColumnDefinition());
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var figura = Figuras.Crear(f.App, 2, 24, Gesto.Termina, "Tinta");
+            var figura = Figuras.Crear(f.App, 1.5, 20, Gesto.Termina, "Tinta");
             figura.HorizontalAlignment = HorizontalAlignment.Left; figura.VerticalAlignment = VerticalAlignment.Center;
-            if (f.App == "codex") figura.Margin = new Thickness(4, 0, 0, 0);
+            if (f.App == "codex") figura.Margin = new Thickness(2, 0, 0, 0);
             g.Children.Add(figura);
             var t = Lista.Pequeno(dice);
             t.TextTrimming = TextTrimming.CharacterEllipsis; t.MaxHeight = t.LineHeight * (f.Reinicio ? 5 : 3);
-            var textos = Lista.Pila(Lista.Texto(f.Titulo, 17, "Tinta", FontWeights.SemiBold), t);
+            var textos = Lista.Pila(Lista.Texto(f.Titulo, Lista.Letra_, "Tinta", FontWeights.SemiBold), t);
             Grid.SetColumn(textos, 1);
             g.Children.Add(textos);
             FrameworkElement x;
             if (sitio)
             {
                 var fl = Lista.Flecha();
-                fl.Margin = new Thickness(12, 0, 0, 0);
+                fl.Margin = new Thickness(10, 0, 0, 0);
                 Grid.SetColumn(fl, 2);
                 g.Children.Add(fl);
                 x = Lista.Ir((f.Reinicio ? "Ver el anuncio: " : "Abrir en " + f.Nombre + ": ") + f.Titulo + ". " + dice, g, () => Ir(f));
-                ((Button)x).Padding = new Thickness(16, 14, 16, 14);
+                ((Button)x).Padding = new Thickness(12, 9, 12, 9);
             }
-            else x = new Border { Padding = new Thickness(16, 14, 16, 14), Child = g };
+            else x = new Border { Padding = new Thickness(12, 9, 12, 9), Child = g };
             // Desde cuándo está ahí, al pasar el ratón
             x.ToolTip = "";
             x.ToolTipOpening += (s, e) => x.ToolTip = J.Cap(Look.Ago(f.Cuando.ToLocalTime()));

@@ -375,7 +375,7 @@ namespace ValleTokens
 
         static void Open(string url)
         {
-            try { Process.Start(url); } catch (Exception ex) { Log.Error("Abrir " + url, ex); }
+            try { Win.Lanzar(new ProcessStartInfo(url)); } catch (Exception ex) { Log.Error("Abrir " + url, ex); }
         }
 
         // abre una consola con «claude auth login»; la sesión se guarda en .credentials.json
@@ -388,7 +388,7 @@ namespace ValleTokens
                 string args = "/k title Iniciar sesion en Claude Code & echo. & echo  Elige tu cuenta de Claude (suscripcion) y sigue los pasos del navegador. & echo  Cuando termine, cierra esta ventana. & echo. & \"" + cli + "\" auth login";
                 var psi = new ProcessStartInfo("cmd.exe", args);
                 psi.UseShellExecute = true;
-                Process.Start(psi);
+                Win.Lanzar(psi);
                 Log.Info("Se abre el inicio de sesión de Claude Code con " + cli + ".");
             }
             catch (Exception ex) { Log.Error("Abrir el inicio de sesión de Claude Code", ex); }

@@ -19,6 +19,7 @@ namespace ValleTokens
         {
             get
             {
+                if (!string.IsNullOrEmpty(Permisos.Prueba)) return Path.Combine(Permisos.Prueba, "datos");
                 string d = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 if (string.IsNullOrEmpty(d)) d = Environment.GetEnvironmentVariable("APPDATA");
                 if (string.IsNullOrEmpty(d)) d = Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE") ?? "", @"AppData\Roaming");

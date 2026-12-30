@@ -164,15 +164,22 @@ namespace ValleTokens
         public static void SiempreEncima(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
 
         // Un enlace a la sesión, si lo hay; si no, la aplicación sin más
+        // Abre algo de fuera: una web, una sesión, una consola. En las pruebas solo se apunta, para no mover la pantalla.
+        public static void Lanzar(ProcessStartInfo que)
+        {
+            if (string.IsNullOrEmpty(Permisos.Prueba)) { Process.Start(que); return; }
+            System.IO.File.AppendAllText(System.IO.Path.Combine(Permisos.Prueba, "abierto.txt"), que.FileName + " " + que.Arguments + "\r\n");
+        }
+
         public static void Abrir(string enlace, string aumid)
         {
             AllowSetForegroundWindow(-1);
             try
             {
-                if (enlace != null) { Process.Start(enlace); return; }
+                if (enlace != null) { Lanzar(new ProcessStartInfo(enlace)); return; }
             }
             catch (Exception e) { Registro.Anotar("abrir", "", "error", e.Message); }
-            try { Process.Start(new ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + aumid) { UseShellExecute = false }); }
+            try { Lanzar(new ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + aumid) { UseShellExecute = false }); }
             catch (Exception e) { Registro.Anotar("abrir", "", "error", e.Message); }
         }
 

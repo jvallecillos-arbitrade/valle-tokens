@@ -15,12 +15,25 @@ using Microsoft.Win32;
 
 namespace ValleTokens
 {
-    // El aspecto de todo ValleTokens, en un solo sitio. Tarjetas de 360 de ancho con filas agrupadas, como los ajustes
+    // El aspecto de todo ValleTokens, en un solo sitio. Tarjetas de 300 de ancho con filas agrupadas, como los ajustes
     // del móvil. Las reglas: decidir es siempre un botón a todo lo ancho; ir a otro sitio, una fila con flecha;
-    // encender o apagar, un interruptor. Sigue el tema claro u oscuro de Windows.
+    // encender o apagar, un interruptor. En oscuro, salvo que se quite en «Más».
     static class Tema
     {
-        public static bool ProgramasEnClaro { get { return Claro("AppsUseLightTheme", true); } }
+        // Va en un archivo de la carpeta común y no en config.txt: los hooks no ven el AppData de verdad
+        static readonly string EnClaro = System.IO.Path.Combine(Permisos.Carpeta, "claro");
+        public static bool Oscuro
+        {
+            get { return !System.IO.File.Exists(EnClaro); }
+            set
+            {
+                System.IO.Directory.CreateDirectory(Permisos.Carpeta);
+                if (value) System.IO.File.Delete(EnClaro); else System.IO.File.WriteAllText(EnClaro, "");
+                Seguir();
+            }
+        }
+
+        // Los iconos del reloj sí van con la barra de tareas de Windows: si no, no se verían
         public static bool BarraEnClaro { get { return Claro("SystemUsesLightTheme", false); } }
 
         static bool Claro(string valor, bool sino)
@@ -50,8 +63,8 @@ namespace ValleTokens
             return app;
         }
 
-        // Pone los colores de Windows si han cambiado desde la última vez
-        public static void Seguir() { bool claro = ProgramasEnClaro; if (puesto != claro) Poner(claro); }
+        // Cambia los colores si se ha elegido otro modo desde la última vez
+        public static void Seguir() { bool claro = !Oscuro; if (puesto != claro) Poner(claro); }
 
         public static void Poner(bool claro)
         {
@@ -63,11 +76,11 @@ namespace ValleTokens
 
         const string Estilos = @"
     <Style x:Key='Foco'><Setter Property='Control.Template'><Setter.Value><ControlTemplate>
-      <Rectangle Margin='3' RadiusX='17' RadiusY='17' StrokeThickness='2' Stroke='{DynamicResource Tinta}' SnapsToDevicePixels='True'/>
+      <Rectangle Margin='2' RadiusX='10' RadiusY='10' StrokeThickness='2' Stroke='{DynamicResource Tinta}' SnapsToDevicePixels='True'/>
     </ControlTemplate></Setter.Value></Setter></Style>
 
     <Style x:Key='Fila' TargetType='Button'>
-      <Setter Property='MinHeight' Value='56'/><Setter Property='Padding' Value='16,8'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='MinHeight' Value='38'/><Setter Property='Padding' Value='12,6'/><Setter Property='Cursor' Value='Hand'/>
       <Setter Property='Foreground' Value='{DynamicResource Tinta}'/><Setter Property='FocusVisualStyle' Value='{StaticResource Foco}'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
         <Border x:Name='b' Background='{DynamicResource Hoja}' Padding='{TemplateBinding Padding}'><ContentPresenter VerticalAlignment='Center'/></Border>
@@ -76,15 +89,15 @@ namespace ValleTokens
     </Style>
 
     <Style x:Key='Interruptor' TargetType='ToggleButton'>
-      <Setter Property='MinHeight' Value='56'/><Setter Property='Padding' Value='16,8'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='MinHeight' Value='38'/><Setter Property='Padding' Value='12,6'/><Setter Property='Cursor' Value='Hand'/>
       <Setter Property='Foreground' Value='{DynamicResource Tinta}'/><Setter Property='FocusVisualStyle' Value='{StaticResource Foco}'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ToggleButton'>
         <Border x:Name='b' Background='{DynamicResource Hoja}' Padding='{TemplateBinding Padding}'>
           <DockPanel>
-            <Grid DockPanel.Dock='Right' Width='46' Height='28' Margin='12,0,0,0' VerticalAlignment='Center'>
-              <Border CornerRadius='14' Background='{DynamicResource Apagado}'/>
-              <Border x:Name='on' CornerRadius='14' Background='{DynamicResource Boton}' Opacity='0'/>
-              <Ellipse x:Name='k' Width='24' Height='24' HorizontalAlignment='Left' Margin='2,0,0,0' Fill='White'><Ellipse.RenderTransform><TranslateTransform x:Name='x'/></Ellipse.RenderTransform></Ellipse>
+            <Grid DockPanel.Dock='Right' Width='34' Height='20' Margin='10,0,0,0' VerticalAlignment='Center'>
+              <Border CornerRadius='10' Background='{DynamicResource Apagado}'/>
+              <Border x:Name='on' CornerRadius='10' Background='{DynamicResource Boton}' Opacity='0'/>
+              <Ellipse x:Name='k' Width='16' Height='16' HorizontalAlignment='Left' Margin='2,0,0,0' Fill='White'><Ellipse.RenderTransform><TranslateTransform x:Name='x'/></Ellipse.RenderTransform></Ellipse>
             </Grid>
             <ContentPresenter VerticalAlignment='Center'/>
           </DockPanel>
@@ -92,20 +105,20 @@ namespace ValleTokens
         <ControlTemplate.Triggers>
           <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource Pulsado}'/></Trigger>
           <Trigger Property='IsChecked' Value='True'>
-            <Setter TargetName='k' Property='Fill' Value='{DynamicResource SobreBoton}'/><Setter TargetName='k' Property='Margin' Value='20,0,0,0'/><Setter TargetName='on' Property='Opacity' Value='1'/>
+            <Setter TargetName='k' Property='Fill' Value='{DynamicResource SobreBoton}'/><Setter TargetName='k' Property='Margin' Value='16,0,0,0'/><Setter TargetName='on' Property='Opacity' Value='1'/>
           </Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
 
     <Style x:Key='Opcion' TargetType='ToggleButton'>
-      <Setter Property='MinHeight' Value='56'/><Setter Property='Padding' Value='16,8'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='MinHeight' Value='38'/><Setter Property='Padding' Value='12,6'/><Setter Property='Cursor' Value='Hand'/>
       <Setter Property='Foreground' Value='{DynamicResource Tinta}'/><Setter Property='FocusVisualStyle' Value='{StaticResource Foco}'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ToggleButton'>
         <Border x:Name='b' Background='{DynamicResource Hoja}' Padding='{TemplateBinding Padding}'>
           <DockPanel>
-            <Border x:Name='m' DockPanel.Dock='Right' Width='22' Height='22' CornerRadius='11' BorderThickness='1.5' BorderBrush='{DynamicResource Apagado}' Margin='12,0,0,0' VerticalAlignment='Center'>
-              <Path x:Name='v' Data='M5.2,9.8 L8.4,13 L13.8,6.4' Stroke='{DynamicResource SobreBoton}' StrokeThickness='1.8' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Visibility='Hidden'/>
+            <Border x:Name='m' DockPanel.Dock='Right' Width='18' Height='18' CornerRadius='9' BorderThickness='1.5' BorderBrush='{DynamicResource Apagado}' Margin='10,0,0,0' VerticalAlignment='Center'>
+              <Path x:Name='v' Data='M4,7.7 L6.6,10.3 L11,5' Stroke='{DynamicResource SobreBoton}' StrokeThickness='1.6' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Visibility='Hidden'/>
             </Border>
             <ContentPresenter VerticalAlignment='Center'/>
           </DockPanel>
@@ -115,54 +128,54 @@ namespace ValleTokens
           <Trigger Property='IsChecked' Value='True'>
             <Setter TargetName='v' Property='Visibility' Value='Visible'/><Setter TargetName='v' Property='Margin' Value='1.5'/><Setter TargetName='m' Property='Background' Value='{DynamicResource Boton}'/><Setter TargetName='m' Property='BorderThickness' Value='0'/>
           </Trigger>
-          <DataTrigger Binding='{Binding Uid, RelativeSource={RelativeSource Self}}' Value='varias'><Setter TargetName='m' Property='CornerRadius' Value='7'/></DataTrigger>
+          <DataTrigger Binding='{Binding Uid, RelativeSource={RelativeSource Self}}' Value='varias'><Setter TargetName='m' Property='CornerRadius' Value='5'/></DataTrigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
 
     <Style x:Key='Orden' TargetType='Button'>
-      <Setter Property='Height' Value='52'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FontSize' Value='16'/><Setter Property='FontWeight' Value='SemiBold'/>
+      <Setter Property='Height' Value='36'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FontSize' Value='13'/><Setter Property='FontWeight' Value='SemiBold'/>
       <Setter Property='Foreground' Value='{DynamicResource Tinta}'/><Setter Property='Background' Value='{DynamicResource Hoja}'/><Setter Property='FocusVisualStyle' Value='{StaticResource Foco}'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
-        <Border x:Name='b' CornerRadius='20' Background='{TemplateBinding Background}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+        <Border x:Name='b' CornerRadius='12' Background='{TemplateBinding Background}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
         <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource Pulsado}'/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key='OrdenSi' TargetType='Button' BasedOn='{StaticResource Orden}'>
       <Setter Property='Foreground' Value='{DynamicResource SobreBoton}'/><Setter Property='Background' Value='{DynamicResource Boton}'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
-        <Border x:Name='b' CornerRadius='20' Background='{TemplateBinding Background}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+        <Border x:Name='b' CornerRadius='12' Background='{TemplateBinding Background}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
         <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.86'/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key='Cabecera' TargetType='Button'>
-      <Setter Property='MinHeight' Value='72'/><Setter Property='Padding' Value='12,16,12,20'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='MinHeight' Value='46'/><Setter Property='Padding' Value='8,10,8,14'/><Setter Property='Cursor' Value='Hand'/>
       <Setter Property='Foreground' Value='{DynamicResource Tinta}'/><Setter Property='FocusVisualStyle' Value='{StaticResource Foco}'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
         <Border Background='Transparent' Padding='{TemplateBinding Padding}'><ContentPresenter VerticalAlignment='Center'/></Border>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key='Icono' TargetType='Button'>
-      <Setter Property='Width' Value='48'/><Setter Property='Height' Value='48'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{StaticResource Foco}'/>
+      <Setter Property='Width' Value='32'/><Setter Property='Height' Value='32'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{StaticResource Foco}'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
-        <Border x:Name='b' CornerRadius='16' Background='{DynamicResource Fondo}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+        <Border x:Name='b' CornerRadius='10' Background='{DynamicResource Fondo}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
         <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource Pulsado}'/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
 
     <Style TargetType='ToolTip'>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ToolTip'>
-        <Border CornerRadius='8' Background='{DynamicResource Boton}' Padding='10,6' MaxWidth='320'><ContentPresenter TextElement.Foreground='{DynamicResource SobreBoton}' TextElement.FontSize='13'>
+        <Border CornerRadius='8' Background='{DynamicResource Boton}' Padding='8,5' MaxWidth='280'><ContentPresenter TextElement.Foreground='{DynamicResource SobreBoton}' TextElement.FontSize='12'>
           <ContentPresenter.Resources><Style TargetType='TextBlock'><Setter Property='TextWrapping' Value='Wrap'/></Style></ContentPresenter.Resources></ContentPresenter></Border>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
 
     <Style TargetType='ScrollBar'>
-      <Style.Resources><sys:Double x:Key='{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}'>80</sys:Double></Style.Resources>
-      <Setter Property='Width' Value='12'/><Setter Property='MinWidth' Value='12'/>
+      <Style.Resources><sys:Double x:Key='{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}'>60</sys:Double></Style.Resources>
+      <Setter Property='Width' Value='10'/><Setter Property='MinWidth' Value='10'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'>
         <Track x:Name='PART_Track' IsDirectionReversed='True'><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'>
-          <Border Background='Transparent'><Border CornerRadius='3' Margin='3,6' Background='{DynamicResource Tenue}'/></Border>
+          <Border Background='Transparent'><Border CornerRadius='2' Margin='4,5,2,5' Background='{DynamicResource Tenue}'/></Border>
         </ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
@@ -183,10 +196,10 @@ namespace ValleTokens
 
         public Grupo(params UIElement[] f)
         {
-            CornerRadius = new CornerRadius(20);
+            CornerRadius = new CornerRadius(12);
             SetResourceReference(BackgroundProperty, "Hoja");
             Child = filas;
-            filas.SizeChanged += (s, e) => filas.Clip = new RectangleGeometry(new Rect(e.NewSize), 20, 20);
+            filas.SizeChanged += (s, e) => filas.Clip = new RectangleGeometry(new Rect(e.NewSize), 12, 12);
             Poner(f);
         }
 
@@ -211,7 +224,7 @@ namespace ValleTokens
     // Las piezas con las que se hacen las ventanas
     static class Lista
     {
-        public const double Ancho = 360, Radio = 32, Margen = 12;
+        public const double Ancho = 300, Radio = 20, Margen = 8, Titulo = 14, Letra_ = 13, Letrita = 12;
         // Lo que sobresale la sombra alrededor de la tarjeta. Las ventanas son así de más grandes, en transparente.
         public static readonly Thickness Sombra = new Thickness(24, 16, 16, 32);
         public static readonly FontFamily Mono = new FontFamily("Consolas, Cascadia Mono");
@@ -244,7 +257,7 @@ namespace ValleTokens
         static void Letras(FrameworkElement g)
         {
             System.Windows.Documents.TextElement.SetFontFamily(g, Letra);
-            System.Windows.Documents.TextElement.SetFontSize(g, 16);
+            System.Windows.Documents.TextElement.SetFontSize(g, Letra_);
             g.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Tinta");
             System.Windows.Documents.Typography.SetNumeralAlignment(g, FontNumeralAlignment.Tabular);
         }
@@ -257,12 +270,12 @@ namespace ValleTokens
             t.SetResourceReference(TextBlock.ForegroundProperty, color);
             return t;
         }
-        public static TextBlock Normal(string s) { return Texto(s, 16, "Tinta", FontWeights.Normal); }
-        public static TextBlock Pequeno(string s) { return Texto(s, 14, "Suave", FontWeights.Normal); }
+        public static TextBlock Normal(string s) { return Texto(s, Letra_, "Tinta", FontWeights.Normal); }
+        public static TextBlock Pequeno(string s) { return Texto(s, Letrita, "Suave", FontWeights.Normal); }
 
         public static TextBlock Valor(string s)
         {
-            var t = Texto(s, 15, "Suave", FontWeights.Normal);
+            var t = Texto(s, Letra_, "Suave", FontWeights.Normal);
             t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; t.VerticalAlignment = VerticalAlignment.Center;
             return t;
         }
@@ -270,9 +283,9 @@ namespace ValleTokens
         // Título de un grupo, con su figura si es de alguien
         public static FrameworkElement Rotulo(string s, FrameworkElement figura, bool primero)
         {
-            var p = new DockPanel { Margin = new Thickness(16, primero ? 10 : 18, 16, 10) };
-            if (figura != null) { figura.Margin = new Thickness(0, 0, 10, 0); figura.VerticalAlignment = VerticalAlignment.Center; p.Children.Add(figura); }
-            var t = Texto(s, 14, "Suave", FontWeights.Medium);
+            var p = new DockPanel { Margin = new Thickness(12, primero ? 6 : 12, 12, 6) };
+            if (figura != null) { figura.Margin = new Thickness(0, 0, 8, 0); figura.VerticalAlignment = VerticalAlignment.Center; p.Children.Add(figura); }
+            var t = Texto(s, Letrita, "Suave", FontWeights.Medium);
             t.VerticalAlignment = VerticalAlignment.Center;
             p.Children.Add(t);
             return p;
@@ -286,8 +299,8 @@ namespace ValleTokens
             // baja: para centrarlo con la letra que lleva al lado, que cae un poco por debajo del medio
             return new Viewbox { Width = lado, Height = lado, Child = p, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, baja, 0, 0) };
         }
-        public static FrameworkElement Flecha() { return Trazo("M8,5 L13,10 L8,15", 20, 1.75, "Tenue"); }
-        public static FrameworkElement Vuelta() { return Trazo("M16.5,10 A6.5,6.5 0 1 1 14.5,5.3 L17,7.5 M17,3 L17,7.5 L12.5,7.5", 13, 2.2, "Suave", 2); }
+        public static FrameworkElement Flecha() { return Trazo("M8,5 L13,10 L8,15", 16, 2, "Tenue"); }
+        public static FrameworkElement Vuelta() { return Trazo("M16.5,10 A6.5,6.5 0 1 1 14.5,5.3 L17,7.5 M17,3 L17,7.5 L12.5,7.5", 11, 2.2, "Suave", 1); }
 
         // Una línea: lo de la izquierda ocupa lo que necesita y lo de la derecha se recorta si no cabe
         public static Grid Linea(UIElement izquierda, params UIElement[] derecha)
@@ -301,7 +314,7 @@ namespace ValleTokens
                 bool estira = i == 0 && d is TextBlock;
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = estira ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
                 if (estira) d.HorizontalAlignment = HorizontalAlignment.Right;
-                d.Margin = new Thickness(12, 0, 0, 0);
+                d.Margin = new Thickness(10, 0, 0, 0);
                 Grid.SetColumn(d, i + 1);
                 g.Children.Add(d);
             }
@@ -316,7 +329,7 @@ namespace ValleTokens
         }
 
         // Fila que solo enseña algo
-        public static FrameworkElement Fila(UIElement contenido) { return new Border { MinHeight = 56, Padding = new Thickness(16, 8, 16, 8), Child = Centrado(contenido) }; }
+        public static FrameworkElement Fila(UIElement contenido) { return new Border { MinHeight = 38, Padding = new Thickness(12, 6, 12, 6), Child = Centrado(contenido) }; }
         static UIElement Centrado(UIElement x) { var f = x as FrameworkElement; if (f != null) f.VerticalAlignment = VerticalAlignment.Center; return x; }
 
         // Fila que lleva a algún sitio
@@ -336,12 +349,14 @@ namespace ValleTokens
         {
             var b = new CheckBox { Style = Estilo("Interruptor"), IsChecked = puesto, Content = Pila(Normal(texto), detalle == null ? null : Pequeno(detalle)) };
             AutomationProperties.SetName(b, texto + (detalle == null ? "" : ", " + detalle));
-            b.Click += (s, e) =>
+            // Checked y Unchecked, y no Click: es lo único que también salta al accionarlo con un lector de pantalla
+            RoutedEventHandler cambia = (s, e) =>
             {
-                var t = b.Template.FindName("x", b) as TranslateTransform;
-                if (t != null && ConMovimiento) t.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(b.IsChecked == true ? -18 : 18, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut } });
+                var t = b.Template == null ? null : b.Template.FindName("x", b) as TranslateTransform;
+                if (t != null && ConMovimiento) t.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(b.IsChecked == true ? -14 : 14, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut } });
                 if (hacer != null) hacer(b.IsChecked == true);
             };
+            b.Checked += cambia; b.Unchecked += cambia;
             return b;
         }
 
@@ -355,7 +370,7 @@ namespace ValleTokens
         public static Button Orden(string texto, bool principal, Action hacer)
         {
             var t = new TextBlock { Text = texto, TextTrimming = TextTrimming.CharacterEllipsis };
-            var b = new Button { Style = Estilo(principal ? "OrdenSi" : "Orden"), Content = t, Margin = new Thickness(0, 8, 0, 0) };
+            var b = new Button { Style = Estilo(principal ? "OrdenSi" : "Orden"), Content = t, Margin = new Thickness(0, 6, 0, 0) };
             AutomationProperties.SetName(b, texto);
             b.Click += (s, e) => hacer();
             return b;

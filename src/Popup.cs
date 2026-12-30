@@ -130,11 +130,11 @@ namespace ValleTokens
 
         UIElement Vuelta(string titulo, Pagina a)
         {
-            var p = new DockPanel { Margin = new Thickness(4, 4, 4, 8) };
-            var b = new Button { Style = Lista.Estilo("Icono"), Content = Lista.Trazo("M12,5 L7,10 L12,15", 20, 1.75, "Tinta", 2), Margin = new Thickness(0, 0, 4, 0) };
+            var p = new DockPanel { Margin = new Thickness(2, 0, 4, 4) };
+            var b = new Button { Style = Lista.Estilo("Icono"), Content = Lista.Trazo("M12,5 L7,10 L12,15", 16, 2, "Tinta", 1), Margin = new Thickness(0, 0, 4, 0) };
             b.Click += (s, e) => Ir(a, -1);
             AutomationProperties.SetName(b, "Volver");
-            var t = Lista.Texto(titulo, 17, "Tinta", FontWeights.SemiBold);
+            var t = Lista.Texto(titulo, Lista.Titulo, "Tinta", FontWeights.SemiBold);
             t.VerticalAlignment = VerticalAlignment.Center;
             p.Children.Add(b); p.Children.Add(t);
             return p;
@@ -165,12 +165,12 @@ namespace ValleTokens
             bool primero = true;
             foreach (var s in Servicios())
             {
-                yield return Lista.Rotulo(s.Name, Figuras.Crear(s.Name.ToLowerInvariant(), 1.5, 18, Gesto.Quieta, "Suave"), primero);
+                yield return Lista.Rotulo(s.Name, Figuras.Crear(s.Name.ToLowerInvariant(), 1.25, 14, Gesto.Quieta, "Suave"), primero);
                 primero = false;
                 var g = new List<UIElement>();
                 foreach (var l in s.Limits) g.Add(Limite(l));
                 string edad = Edad(s), extra = Extra(s);
-                if (edad != "") g.Add(new Border { Padding = new Thickness(16, 12, 16, 12), Child = Lista.Pequeno(edad) });
+                if (edad != "") g.Add(new Border { Padding = new Thickness(12, 8, 12, 8), Child = Lista.Pequeno(edad) });
                 if (s.ActionLabel != null)
                 {
                     var b = Lista.Ir(s.ActionLabel, (string)null, s.Action ?? (() => { }));
@@ -182,14 +182,14 @@ namespace ValleTokens
                     g.Add(Lista.Ir("Reinicio extra, " + extra + ", " + Reinicios.Credito, Lista.Linea(Lista.Pila(Lista.Normal("Reinicio extra"), Lista.Pequeno(extra), Lista.Pequeno(Reinicios.Credito)), Lista.Flecha()), () => Abrir(Reinicios.Web)));
                 yield return new Grupo(g.ToArray());
             }
-            yield return new Grupo(Lista.Ir("Más", (string)null, () => Ir(Pagina.Mas, 1))) { Margin = new Thickness(0, 12, 0, 0) };
+            yield return new Grupo(Lista.Ir("Más", (string)null, () => Ir(Pagina.Mas, 1))) { Margin = new Thickness(0, 8, 0, 0) };
         }
 
         static UIElement Limite(Limit l)
         {
             int nivel = Look.LevelOf(l.Percent);
-            var n = Lista.Texto(Look.Pct(Look.Left(l.Percent)), 16, nivel == 3 ? "Mal" : nivel > 0 ? "Poco" : "Tinta", FontWeights.SemiBold);
-            n.MinWidth = 46; n.TextAlignment = TextAlignment.Right; n.VerticalAlignment = VerticalAlignment.Center;
+            var n = Lista.Texto(Look.Pct(Look.Left(l.Percent)), Lista.Letra_, nivel == 3 ? "Mal" : nivel > 0 ? "Poco" : "Tinta", FontWeights.SemiBold);
+            n.MinWidth = 38; n.TextAlignment = TextAlignment.Right; n.VerticalAlignment = VerticalAlignment.Center;
             string nombre = l.Label == "Sesión de 5 horas" ? "Sesión" : l.Label;
             var t = Lista.Normal(nombre);
             t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -198,9 +198,9 @@ namespace ValleTokens
             d.Children.Add(n);
             if (l.Resets.HasValue)
             {
-                var c = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+                var c = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
                 var v = Lista.Valor(Cuando(l));
-                v.Margin = new Thickness(5, 0, 0, 0);
+                v.Margin = new Thickness(4, 0, 0, 0);
                 c.Children.Add(Lista.Vuelta()); c.Children.Add(v);
                 DockPanel.SetDock(c, Dock.Right);
                 d.Children.Add(c);
@@ -229,13 +229,14 @@ namespace ValleTokens
             }
             yield return Lista.Rotulo("ValleTokens", null, false);
             yield return new Grupo(
+                Lista.Interruptor("Modo oscuro", null, Tema.Oscuro, si => { Tema.Oscuro = si; Repintar(); }),
                 Installer.IsInstalled ? Lista.Interruptor("Arrancar con Windows", null, Installer.Autostart, si => { Installer.SetAutostart(si); Settings.SetBool("autostart", si); Settings.Save(); }) : null,
                 Lista.Ir("Probar los avisos", (string)null, () => { HideNow(); app.Probar(); }),
                 Lista.Ir("Novedades", Log.Version, () => Ir(Pagina.Novedades, 1)));
             yield return new Grupo(
                 Lista.Ir("Uso en claude.ai", (string)null, () => Abrir("https://claude.ai/settings/usage")),
                 Lista.Ir("Uso en ChatGPT", (string)null, () => Abrir("https://chatgpt.com/codex/settings/usage")),
-                Reinicios.Activo ? Lista.Ir("Reinicios extra", "The Reset Index", () => Abrir(Reinicios.Web)) : null) { Margin = new Thickness(0, 12, 0, 0) };
+                Reinicios.Activo ? Lista.Ir("Reinicios extra", "The Reset Index", () => Abrir(Reinicios.Web)) : null) { Margin = new Thickness(0, 8, 0, 0) };
         }
 
         // Tras tocar un ajuste se vuelve a leer, cuando el interruptor ha acabado de moverse: si no se ha podido cambiar, lo dice
@@ -248,7 +249,7 @@ namespace ValleTokens
 
         static UIElement Dato(string nombre, string valor)
         {
-            var v = Lista.Texto(valor, 16, "Tinta", FontWeights.SemiBold);
+            var v = Lista.Texto(valor, Lista.Letra_, "Tinta", FontWeights.SemiBold);
             v.VerticalAlignment = VerticalAlignment.Center;
             return Lista.Fila(Lista.Linea(Lista.Normal(nombre), v));
         }
@@ -256,7 +257,7 @@ namespace ValleTokens
         void Abrir(string url)
         {
             HideNow();
-            try { System.Diagnostics.Process.Start(url); } catch (Exception ex) { Log.Error("Abrir " + url, ex); }
+            try { Win.Lanzar(new System.Diagnostics.ProcessStartInfo(url)); } catch (Exception ex) { Log.Error("Abrir " + url, ex); }
         }
 
         // ---------- Novedades ----------
@@ -267,17 +268,17 @@ namespace ValleTokens
             foreach (var v in Changelog.All)
             {
                 yield return Lista.Rotulo(v.Version + " · " + v.Date, null, false);
-                var filas = new List<UIElement> { Parrafo(v.Title, 16, "Tinta", FontWeights.SemiBold) };
-                filas.AddRange(v.Items.Select(i => (UIElement)Parrafo(i, 15, "Tinta", FontWeights.Normal)));
+                var filas = new List<UIElement> { Parrafo(v.Title, Lista.Letra_, "Tinta", FontWeights.SemiBold) };
+                filas.AddRange(v.Items.Select(i => (UIElement)Parrafo(i, Lista.Letra_, "Tinta", FontWeights.Normal)));
                 yield return new Grupo(filas.ToArray());
             }
             yield return Lista.Rotulo("Tus datos", null, false);
             yield return new Grupo(
-                Parrafo("Salen de las sesiones de Claude Code y de Codex de este equipo y se piden solo a Anthropic y a OpenAI.", 15, "Tinta", FontWeights.Normal),
+                Parrafo("Salen de las sesiones de Claude Code y de Codex de este equipo y se piden solo a Anthropic y a OpenAI.", Lista.Letra_, "Tinta", FontWeights.Normal),
                 Lista.Ir("Ver el registro", (string)null, () => Abrir(Log.File_)));
         }
 
-        static UIElement Parrafo(string s, double tam, string color, FontWeight peso) { return new Border { Padding = new Thickness(16, 12, 16, 12), Child = Lista.Texto(s, tam, color, peso) }; }
+        static UIElement Parrafo(string s, double tam, string color, FontWeight peso) { return new Border { Padding = new Thickness(12, 8, 12, 8), Child = Lista.Texto(s, tam, color, peso) }; }
 
         void Buscar()
         {
