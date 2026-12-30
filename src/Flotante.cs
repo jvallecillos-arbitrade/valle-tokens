@@ -44,20 +44,20 @@ namespace ValleTokens
             Loaded += (s, e) => { Colocar(); Reloj(); if (Content is FrameworkElement) Lista.Entrar((FrameworkElement)Content, 32, 0, 260); };
         }
 
-        // Pasa a ser la de arriba: las demás se corren hacia abajo
-        protected void PonerPrimera()
-        {
-            orden = Math.Min(orden, Win.Burbujas().Min(b => b.Value) - 1);
-            Win.CambiarOrden(hwnd, orden);
-        }
+        // Se abre en su sitio aunque para eso haya que plegar otras
+        protected void Elegir() { Win.Elegir(hwnd); }
 
         // Si la burbuja acaba de salir o de moverse, ese clic iba para otra cosa: se ignora.
         protected bool Quieta { get { return (DateTime.UtcNow - quietaDesde).TotalMilliseconds >= EsperaClicMs; } }
         protected void NoTocar() { quietaDesde = DateTime.UtcNow; }
 
         protected virtual void CadaSegundo() { }
-        // y: dónde empieza la tarjeta; limite: hasta dónde puede llegar; en píxeles de la pantalla y sin contar la sombra
-        protected virtual void Ajustar(int y, int alto, int limite, int delante) { }
+        // Lo que mide la tarjeta entera, lo justo para usarla abierta y lo mínimo en lo que se puede quedar, sin la sombra y sin escalar
+        protected abstract double AltoEntera { get; }
+        protected virtual double AltoJusto { get { return AltoMinimo; } }
+        protected abstract double AltoMinimo { get; }
+        // Lo que le ha tocado en el reparto
+        protected abstract void Ajustar(Sitio s);
 
         protected double Escala { get { return PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice.M11; } }
 
@@ -72,26 +72,69 @@ namespace ValleTokens
             t.Start();
         }
 
-        // Las burbujas (cada una es su propio proceso) se apilan por orden: primero los permisos, según llegan.
+        // Cada burbuja es su propio proceso: todas hacen el mismo reparto y cada una se pone en el sitio que le toca.
         void Colocar()
         {
             var zona = Win.ZonaPrincipal();
             double escala = Escala;
-            int sombra = (int)((Lista.Sombra.Top + Lista.Sombra.Bottom) * escala);
-            int sep = (int)(Separacion * escala), y = zona.Top + (int)(MargenArriba * escala), delante = 0;
-            foreach (var otra in Win.Burbujas().Where(b => b.Value < orden))
-            {
-                var o = Win.Rect(otra.Key);
-                y += o.Bottom - o.Top - sombra + sep; delante++;
-            }
-            int limite = zona.Bottom - sep;
+            int sep = (int)(Separacion * escala), arriba = zona.Top + (int)(MargenArriba * escala);
+            Win.Publicar(hwnd, (int)Math.Ceiling(AltoEntera * escala), (int)Math.Ceiling(AltoJusto * escala), (int)Math.Ceiling(AltoMinimo * escala));
+            Sitio mio;
+            if (!Reparto.Hacer(Win.Burbujas(), arriba, zona.Bottom - sep - arriba, sep).TryGetValue(hwnd, out mio)) return;
+            mio.Alto /= escala;
+            Ajustar(mio);
+            var card = Content as FrameworkElement;
+            if (card != null) card.Visibility = mio.Visible ? Visibility.Visible : Visibility.Hidden;
             var yo = Win.Rect(hwnd);
-            Ajustar(y, yo.Bottom - yo.Top - sombra, limite, delante);
-            yo = Win.Rect(hwnd);
-            y = Math.Max(zona.Top, Math.Min(y, limite - (yo.Bottom - yo.Top - sombra))) - (int)(Lista.Sombra.Top * escala);
+            int y = mio.Y - (int)(Lista.Sombra.Top * escala);
             int x = zona.Right - (yo.Right - yo.Left) - (int)((MargenDerecho - Lista.Sombra.Right) * escala);
             if (yo.Left != x || yo.Top != y) { Win.Mover(hwnd, x, y); NoTocar(); }
             else if (quietaDesde == DateTime.MaxValue) NoTocar();
+        }
+    }
+
+    // Lo que cada burbuja cuenta a las demás, en píxeles
+    class Puesta { public IntPtr H; public long Orden, Elegida; public int Alto, Justo, Minimo; }
+    // Ocultas: cuántas no caben ni plegadas; solo lo lleva la última que se ve
+    class Sitio { public int Y, Ocultas; public double Alto; public bool Entera, Visible; }
+
+    // Por orden de llegada, de arriba abajo. Se ven enteras las que quepan, empezando por la elegida y luego por las más
+    // antiguas; el resto, plegadas. Ninguna tapa a otra.
+    static class Reparto
+    {
+        public static Dictionary<IntPtr, Sitio> Hacer(List<Puesta> todas, int y, int hueco, int sep)
+        {
+            var orden = todas.OrderBy(b => b.Orden).ThenBy(b => b.H.ToInt64()).ToList();
+            if (orden.Count == 0) return new Dictionary<IntPtr, Sitio>();
+            // La primera que se abre tiene que caber siempre, aunque para eso haya que esconder alguna plegada
+            var primera = orden.OrderByDescending(b => b.Elegida).First();
+            int caben = orden.Count + 1;
+            List<Puesta> vistas;
+            do
+            {
+                caben--;
+                vistas = orden.Take(caben).ToList();
+                if (!vistas.Contains(primera)) vistas[caben - 1] = primera;
+            } while (caben > 1 && vistas.Sum(b => b.Minimo) + sep * (caben - 1) + Math.Max(0, primera.Justo - primera.Minimo) > hueco);
+            int libre = hueco - vistas.Sum(b => b.Minimo) - sep * (caben - 1);
+            var alto = vistas.ToDictionary(b => b.H, b => b.Minimo);
+            var enteras = new HashSet<IntPtr>();
+            foreach (var b in vistas.OrderByDescending(b => b.Elegida).ThenBy(b => vistas.IndexOf(b)))
+            {
+                int mas = Math.Max(0, b.Alto - b.Minimo);
+                if (mas > libre && enteras.Count > 0) { if (b.Orden == long.MaxValue) alto[b.H] += Math.Max(0, libre); break; }
+                mas = Math.Min(mas, Math.Max(0, libre));
+                alto[b.H] += mas; libre -= mas; enteras.Add(b.H);
+            }
+            var r = new Dictionary<IntPtr, Sitio>();
+            foreach (var b in vistas)
+            {
+                r[b.H] = new Sitio { Y = y, Alto = alto[b.H], Entera = enteras.Contains(b.H), Visible = true };
+                y += alto[b.H] + sep;
+            }
+            foreach (var b in orden.Except(vistas).ToList()) r[b.H] = new Sitio { Y = r[vistas[caben - 1].H].Y, Alto = b.Minimo };
+            r[vistas[caben - 1].H].Ocultas = orden.Count - caben;
+            return r;
         }
     }
 
@@ -129,7 +172,7 @@ namespace ValleTokens
         [DllImport("user32")] static extern bool IsWindow(IntPtr h);
         [DllImport("user32")] static extern bool IsIconic(IntPtr h);
         [DllImport("user32")] static extern bool ShowWindow(IntPtr h, int n);
-        const string Marca = "BurbujaPermisosOrden", MarcaApp = "BurbujaPermisosApp";
+        const string Marca = "BurbujaPermisosOrden", MarcaApp = "BurbujaPermisosApp", MarcaAlto = "BurbujaPermisosAlto", MarcaJusto = "BurbujaPermisosJusto", MarcaMinimo = "BurbujaPermisosMinimo", MarcaElegida = "BurbujaPermisosElegida";
 
         public static void PrepararVentana(IntPtr h, long orden, string app)
         {
@@ -139,22 +182,26 @@ namespace ValleTokens
             SetWindowLongPtr(h, -20, new IntPtr(GetWindowLongPtr(h, -20).ToInt64() | NoActivar | SinAltTab));
         }
 
-        public static void CambiarOrden(IntPtr h, long orden) { SetProp(h, Marca, new IntPtr(orden)); }
+        public static void Elegir(IntPtr h) { SetProp(h, MarcaElegida, new IntPtr(DateTime.UtcNow.Ticks)); }
+        public static void Publicar(IntPtr h, int alto, int justo, int minimo) { SetProp(h, MarcaAlto, new IntPtr(alto)); SetProp(h, MarcaJusto, new IntPtr(justo)); SetProp(h, MarcaMinimo, new IntPtr(minimo)); }
 
-        public static List<KeyValuePair<IntPtr, long>> Burbujas()
+        public static List<Puesta> Burbujas()
         {
-            var l = new List<KeyValuePair<IntPtr, long>>();
+            var l = new List<Puesta>();
             EnumWindows((h, x) =>
             {
                 long o = GetProp(h, Marca).ToInt64();
-                if (o != 0 && IsWindowVisible(h)) l.Add(new KeyValuePair<IntPtr, long>(h, o));
+                if (o == 0 || !IsWindowVisible(h)) return true;
+                var b = new Puesta { H = h, Orden = o, Elegida = GetProp(h, MarcaElegida).ToInt64(), Alto = GetProp(h, MarcaAlto).ToInt32(), Justo = GetProp(h, MarcaJusto).ToInt32(), Minimo = GetProp(h, MarcaMinimo).ToInt32() };
+                if (b.Minimo == 0) { var r = Rect(h); b.Alto = b.Justo = b.Minimo = r.Bottom - r.Top; }     // recién creada o de una versión anterior
+                l.Add(b);
                 return true;
             }, IntPtr.Zero);
             return l;
         }
 
         // Quién espera respuesta en una burbuja: 1 Claude, 2 Codex, 3 los dos
-        public static int Esperando() { return Burbujas().Aggregate(0, (n, b) => n | GetProp(b.Key, MarcaApp).ToInt32()); }
+        public static int Esperando() { return Burbujas().Aggregate(0, (n, b) => n | GetProp(b.H, MarcaApp).ToInt32()); }
 
         public static void Colocar(IntPtr h, int x, int y, int ancho, int alto) { SetWindowPos(h, new IntPtr(-1), x, y, ancho, alto, 0x0010); }
 
@@ -163,7 +210,6 @@ namespace ValleTokens
         public static void Mover(IntPtr h, int x, int y) { SetWindowPos(h, new IntPtr(-1), x, y, 0, 0, 0x0001 | 0x0010); }
         public static void SiempreEncima(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); }
 
-        // Un enlace a la sesión, si lo hay; si no, la aplicación sin más
         // Abre algo de fuera: una web, una sesión, una consola. En las pruebas solo se apunta, para no mover la pantalla.
         public static void Lanzar(ProcessStartInfo que)
         {
@@ -171,6 +217,7 @@ namespace ValleTokens
             System.IO.File.AppendAllText(System.IO.Path.Combine(Permisos.Prueba, "abierto.txt"), que.FileName + " " + que.Arguments + "\r\n");
         }
 
+        // Un enlace a la sesión, si lo hay; si no, la aplicación sin más
         public static void Abrir(string enlace, string aumid)
         {
             AllowSetForegroundWindow(-1);

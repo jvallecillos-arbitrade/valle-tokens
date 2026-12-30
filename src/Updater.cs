@@ -14,6 +14,7 @@ namespace ValleTokens
     static class Updater
     {
         public const string Repo = "jvallecillos-arbitrade/valle-tokens";
+        public const string Web = "https://github.com/" + Repo + "/releases";
         const string ApiUrl = "https://api.github.com/repos/" + Repo + "/releases/latest";
         const string AssetName = "ValleTokens.exe";
 

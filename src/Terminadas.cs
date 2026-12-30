@@ -266,13 +266,29 @@ namespace ValleTokens
         static readonly Dictionary<string, long> finales = new Dictionary<string, long>();
 
         // Si la conversación ha seguido (otro mensaje, o Claude que continúa solo), ya no está terminada.
+        // Lo que se le haya pedido en esos primeros segundos, por la hora de cada línea
+        static bool SigueTras(Fin f, long largo)
+        {
+            using (var s = Abrir(f.Transcripcion))
+            {
+                s.Seek(Math.Max(0, largo - 262144), SeekOrigin.Begin);
+                foreach (var x in Lineas(s).Where(x => x.Contains(f.App == "codex" ? "\"task_started\"" : "\"type\":\"user\"")))
+                {
+                    DateTime t;
+                    var m = Regex.Match(x, "\"timestamp\":\"([^\"]+)\"");
+                    if (m.Success && DateTime.TryParse(m.Groups[1].Value, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out t) && t > f.Cuando) return true;
+                }
+            }
+            return false;
+        }
+
         static bool Retomada(Fin f)
         {
             try
             {
                 if ((DateTime.UtcNow - f.Cuando).TotalSeconds < 4 || !File.Exists(f.Transcripcion)) return false;
                 long largo = new FileInfo(f.Transcripcion).Length, desde;
-                if (!finales.TryGetValue(f.Clave, out desde)) { finales[f.Clave] = largo; return false; }
+                if (!finales.TryGetValue(f.Clave, out desde)) { finales[f.Clave] = largo; return SigueTras(f, largo); }
                 if (largo <= desde) return false;
                 using (var s = Abrir(f.Transcripcion))
                 {
@@ -319,12 +335,14 @@ namespace ValleTokens
 
     class VentanaTerminadas : Flotante
     {
-        const int Marco = 60;       // lo que ocupa la tarjeta sin las filas: márgenes y botón
+        double Marco { get { return 2 * Lista.Margen + todo.Children.Cast<UIElement>().Skip(1).Sum(x => x.DesiredSize.Height); } }      // lo que ocupa la tarjeta sin las filas
         readonly Func<List<Fin>> leer;
         readonly Grupo grupo = new Grupo();
         readonly Dictionary<string, FrameworkElement> filas = new Dictionary<string, FrameworkElement>();
         readonly ScrollViewer marco;
         readonly StackPanel todo = new StackPanel();
+        const double Tope = 260;    // unas cuatro filas; el resto, a un clic
+        bool desplegado;
         List<Fin> ahora = new List<Fin>();
         string pintado = "";
 
@@ -341,22 +359,26 @@ namespace ValleTokens
         VentanaTerminadas(List<Fin> l, Func<List<Fin>> leer) : base("Avisos de ValleTokens", long.MaxValue, null)
         {
             this.leer = leer;
-            marco = new ScrollViewer { Content = grupo };
+            marco = new ScrollViewer { Content = grupo, MaxHeight = Tope };
             Lista.BarraAlMargen(marco, grupo);
             todo.Children.Add(marco);
+            var sigue = new Sigue(marco, x => { int n = Math.Max(1, (int)Math.Round(x / marco.ExtentHeight * filas.Count)); return n == 1 ? "1 aviso más" : n + " avisos más"; }, () =>
+            {
+                if (desplegado) return false;
+                NoTocar();
+                return desplegado = true;
+            });
+            sigue.Cerrar();
+            todo.Children.Add(sigue);
             Content = Lista.Tarjeta(todo);
             Pintar(l);
         }
 
         protected override void CadaSegundo() { Pintar(leer()); }
 
-        protected override void Ajustar(int y, int alto, int limite, int delante)
-        {
-            double hueco = (limite - y) / Escala;
-            // Sin sitio ni para una, espera escondida a que se contesten los permisos
-            Visibility = hueco < Marco + 70 && delante > 0 ? Visibility.Hidden : Visibility.Visible;
-            marco.MaxHeight = Math.Max(70, hueco - Marco);
-        }
+        protected override double AltoMinimo { get { return Marco + Math.Min(60, grupo.DesiredSize.Height); } }
+        protected override double AltoEntera { get { return Math.Max(AltoMinimo, Marco + (desplegado ? grupo.DesiredSize.Height : Math.Min(Tope, grupo.DesiredSize.Height))); } }
+        protected override void Ajustar(Sitio s) { marco.MaxHeight = Math.Max(50, desplegado ? s.Alto - Marco : Math.Min(Tope, s.Alto - Marco)); }
 
         void Pintar(List<Fin> l)
         {
@@ -369,8 +391,9 @@ namespace ValleTokens
             foreach (var k in filas.Keys.Except(l.Select(f => f.Clave)).ToList()) filas.Remove(k);
             foreach (var f in l) if (!filas.ContainsKey(f.Clave)) filas[f.Clave] = Fila(f);
             grupo.Poner(l.Select(f => (UIElement)filas[f.Clave]));
-            if (todo.Children.Count > 1) todo.Children.RemoveAt(1);
-            var quitar = Lista.Orden(l.Count == 1 ? "Quitar" : "Quitar todos", false, () => Olvidar(ahora));
+            if (todo.Children.Count > 2) todo.Children.RemoveAt(2);
+            if (l.Count == 1) return;
+            var quitar = Lista.Orden("Quitar todos", false, () => Olvidar(ahora));
             quitar.Margin = new Thickness(0, 8, 0, 0);
             todo.Children.Add(quitar);
         }
@@ -397,9 +420,8 @@ namespace ValleTokens
             bool sitio = f.Escritorio || f.Ventana != 0 || f.Web != "";
             string dice = f.Reinicio ? f.Texto : f.Fallo ? (f.Texto == "" ? "Se ha parado por un error." : "Se ha parado. " + f.Texto) : ("Ha terminado. " + f.Texto).Trim();
             var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
             g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var figura = Figuras.Crear(f.App, 1.5, 20, Gesto.Termina, "Tinta");
             figura.HorizontalAlignment = HorizontalAlignment.Left; figura.VerticalAlignment = VerticalAlignment.Center;
             if (f.App == "codex") figura.Margin = new Thickness(2, 0, 0, 0);
@@ -410,20 +432,23 @@ namespace ValleTokens
             Grid.SetColumn(textos, 1);
             g.Children.Add(textos);
             FrameworkElement x;
+            var margen = new Thickness(12, 9, sitio ? 58 : 40, 9);
             if (sitio)
             {
-                var fl = Lista.Flecha();
-                fl.Margin = new Thickness(10, 0, 0, 0);
-                Grid.SetColumn(fl, 2);
-                g.Children.Add(fl);
                 x = Lista.Ir((f.Reinicio ? "Ver el anuncio: " : "Abrir en " + f.Nombre + ": ") + f.Titulo + ". " + dice, g, () => Ir(f));
-                ((Button)x).Padding = new Thickness(12, 9, 12, 9);
+                ((Button)x).Padding = margen;
             }
-            else x = new Border { Padding = new Thickness(12, 9, 12, 9), Child = g };
+            else x = new Border { Padding = margen, Child = g };
             // Desde cuándo está ahí, al pasar el ratón
             x.ToolTip = "";
             x.ToolTipOpening += (s, e) => x.ToolTip = J.Cap(Look.Ago(f.Cuando.ToLocalTime()));
-            return x;
+            // Igual que en los permisos: a la derecha, la flecha si lleva a algún sitio y la × para quitarla sin entrar
+            var derecha = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+            if (sitio) { var fl = f.Web != "" ? Lista.Salida() : Lista.Flecha(); fl.IsHitTestVisible = false; derecha.Children.Add(fl); }
+            derecha.Children.Add(Lista.Aspa(() => Olvidar(new List<Fin> { f })));
+            var todo = new Grid();
+            todo.Children.Add(x); todo.Children.Add(derecha);
+            return todo;
         }
     }
 }

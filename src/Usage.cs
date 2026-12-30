@@ -265,7 +265,8 @@ namespace ValleTokens
                 st.Error = "Claude pide esperar un poco entre consultas. Se reintentará a las " + backoffUntil.ToString("H:mm") + ".";
                 return st;
             }
-            st.Error = "Claude no ha respondido bien (" + status + "). Se reintentará.";
+            Log.Warn("Uso de Claude: respuesta " + status);
+            st.Error = "Claude no responde bien ahora mismo. Se reintentará.";
             return st;
         }
 
@@ -613,7 +614,8 @@ namespace ValleTokens
                 st.Error = "La sesión de Codex ha caducado. Abre Codex y se renovará sola.";
                 return st;
             }
-            st.Error = "ChatGPT no ha respondido bien (" + status + "). Se reintentará.";
+            Log.Warn("Uso de Codex: respuesta " + status);
+            st.Error = "ChatGPT no responde bien ahora mismo. Se reintentará.";
             return st;
         }
 

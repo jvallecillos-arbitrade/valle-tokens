@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Markup;
@@ -158,7 +159,7 @@ namespace ValleTokens
     <Style x:Key='Icono' TargetType='Button'>
       <Setter Property='Width' Value='32'/><Setter Property='Height' Value='32'/><Setter Property='Cursor' Value='Hand'/><Setter Property='FocusVisualStyle' Value='{StaticResource Foco}'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
-        <Border x:Name='b' CornerRadius='10' Background='{DynamicResource Fondo}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+        <Border x:Name='b' CornerRadius='10' Background='Transparent'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
         <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource Pulsado}'/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
@@ -221,6 +222,59 @@ namespace ValleTokens
         public bool Vacio { get { return filas.Children.Count == 0; } }
     }
 
+    // Fila que dice cuánto queda por ver de algo que se desplaza, y baja al pulsarla. Si se ve todo, no está.
+    class Sigue : Button
+    {
+        readonly TextBlock dice = Lista.Texto("", Lista.Letrita, "Tinta", FontWeights.SemiBold);
+        readonly FrameworkElement baja = Lista.Trazo("M5,7.5 L10,12.5 L15,7.5", 14, 2, "Suave"), sube = Lista.Trazo("M5,12.5 L10,7.5 L15,12.5", 14, 2, "Suave");
+        bool fin;
+
+        // texto: lo que pone según los píxeles que faltan. alPulsar: si devuelve true, ya no hace falta bajar.
+        public Sigue(ScrollViewer s, Func<double, string> texto, Func<bool> alPulsar)
+        {
+            Style = Lista.Estilo("Fila");
+            MinHeight = 30; Padding = new Thickness(12, 0, 12, 0);
+            Content = Lista.Linea(dice, baja, sube);
+            Visibility = Visibility.Collapsed;
+            s.ScrollChanged += (o, e) =>
+            {
+                if (e.OriginalSource != s) return;
+                double falta = s.ExtentHeight - s.ViewportHeight - s.VerticalOffset;
+                Visibility = s.ExtentHeight > s.ViewportHeight + 1 ? Visibility.Visible : Visibility.Collapsed;
+                fin = falta < 4;
+                dice.Text = fin ? "Volver arriba" : texto(falta);
+                baja.Visibility = fin ? Visibility.Collapsed : Visibility.Visible;
+                sube.Visibility = fin ? Visibility.Visible : Visibility.Collapsed;
+                AutomationProperties.SetName(this, dice.Text);
+            };
+            Click += (o, e) =>
+            {
+                if (fin) s.ScrollToTop();
+                else if (alPulsar == null || !alPulsar()) s.ScrollToVerticalOffset(s.VerticalOffset + s.ViewportHeight * 0.85);
+            };
+        }
+
+        // Suelta debajo de una lista, le hace las esquinas de abajo
+        public void Cerrar() { SizeChanged += (o, e) => Clip = new RectangleGeometry(new Rect(0, -12, e.NewSize.Width, e.NewSize.Height + 12), 12, 12); }
+    }
+
+    // Una fila que un lector de pantalla lee de una vez, con una frase, y no trozo a trozo
+    class Leida : Border
+    {
+        readonly string frase;
+        public Leida(string frase, UIElement fila) { this.frase = frase; Child = fila; }
+        protected override AutomationPeer OnCreateAutomationPeer() { return new Lector(this); }
+
+        class Lector : FrameworkElementAutomationPeer
+        {
+            public Lector(Leida l) : base(l) { }
+            protected override string GetNameCore() { return ((Leida)Owner).frase; }
+            protected override AutomationControlType GetAutomationControlTypeCore() { return AutomationControlType.Text; }
+            protected override List<AutomationPeer> GetChildrenCore() { return null; }
+            protected override bool IsControlElementCore() { return true; }
+        }
+    }
+
     // Las piezas con las que se hacen las ventanas
     static class Lista
     {
@@ -281,13 +335,14 @@ namespace ValleTokens
         }
 
         // Título de un grupo, con su figura si es de alguien
-        public static FrameworkElement Rotulo(string s, FrameworkElement figura, bool primero)
+        public static FrameworkElement Rotulo(string s, FrameworkElement figura, bool primero, string derecha = null)
         {
             var p = new DockPanel { Margin = new Thickness(12, primero ? 6 : 12, 12, 6) };
             if (figura != null) { figura.Margin = new Thickness(0, 0, 8, 0); figura.VerticalAlignment = VerticalAlignment.Center; p.Children.Add(figura); }
             var t = Texto(s, Letrita, "Suave", FontWeights.Medium);
             t.VerticalAlignment = VerticalAlignment.Center;
             p.Children.Add(t);
+            if (derecha != null) { var d = Pequeno(derecha); d.HorizontalAlignment = HorizontalAlignment.Right; p.Children.Add(d); }
             return p;
         }
 
@@ -300,6 +355,7 @@ namespace ValleTokens
             return new Viewbox { Width = lado, Height = lado, Child = p, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, baja, 0, 0) };
         }
         public static FrameworkElement Flecha() { return Trazo("M8,5 L13,10 L8,15", 16, 2, "Tenue"); }
+        public static FrameworkElement Salida() { return Trazo("M6.5,13.5 L13.5,6.5 M7.5,6.5 L13.5,6.5 L13.5,12.5", 16, 2, "Tenue"); }
         public static FrameworkElement Vuelta() { return Trazo("M16.5,10 A6.5,6.5 0 1 1 14.5,5.3 L17,7.5 M17,3 L17,7.5 L12.5,7.5", 11, 2.2, "Suave", 1); }
 
         // Una línea: lo de la izquierda ocupa lo que necesita y lo de la derecha se recorta si no cabe
@@ -343,6 +399,19 @@ namespace ValleTokens
         public static Button Ir(string texto, string valor, Action hacer)
         {
             return Ir(texto + (valor == null ? "" : ", " + valor), valor == null ? Linea(Normal(texto), Flecha()) : Linea(Normal(texto), Valor(valor), Flecha()), hacer);
+        }
+
+        // «>» es solo para entrar en otra página: lo que sale fuera lleva «↗» y lo que se hace al momento, nada
+        public static Button Fuera(string texto, Action hacer) { return Ir(texto, Linea(Normal(texto), Salida()), hacer); }
+        public static Button Hacer(string texto, Action hacer) { return Ir(texto, Linea(Normal(texto)), hacer); }
+
+        // La × de quitar
+        public static Button Aspa(Action hacer)
+        {
+            var b = new Button { Style = Estilo("Icono"), Content = Trazo("M5.5,5.5 L14.5,14.5 M14.5,5.5 L5.5,14.5", 16, 2, "Suave") };
+            b.Click += (s, e) => hacer();
+            AutomationProperties.SetName(b, "Quitar");
+            return b;
         }
 
         public static ToggleButton Interruptor(string texto, string detalle, bool puesto, Action<bool> hacer)

@@ -19,10 +19,11 @@ namespace ValleTokens
                     "Un icono por programa: el bichito es Claude y el otro es Codex. La barra de debajo es lo que te queda.",
                     "Ventana nueva, más compacta y en oscuro (en «Más» se puede poner en claro). Todo lo que antes estaba en el clic derecho está ahora en «Más».",
                     "Permisos: cuando Claude Code o Codex necesitan tu permiso, sale una burbuja a la derecha que se queda hasta que respondes. También sirve para las preguntas y los planes de Claude. Con la × se quita sin contestar, y si contestas en Claude se quita sola.",
+                    "Si hay varias se ven todas a la vez: las que no caben abiertas quedan plegadas, con el nombre de su sesión. Si un comando es largo, dice cuántas líneas faltan por ver.",
                     "Nunca decide sola: si algo falla, la aplicación pregunta en su ventana, como siempre.",
                     "Sesiones terminadas: un aviso con su título y cómo acaba la respuesta. Se queda hasta que entras en ella, y con un clic te lleva allí.",
                     "Reinicios extra: avisa cuando Claude o Codex anuncian o hacen uno para todos. Datos de The Reset Index.",
-                    "Los tres avisos vienen desactivados y se activan en «Más». En Codex hay que confiar en los dos primeros una vez, en sus ajustes, en Hooks.",
+                    "Permisos, sesiones terminadas y reinicios extra vienen desactivados y se activan en «Más». En Codex hay que confiar una vez en los dos primeros, en sus ajustes, en Hooks.",
                 }
             },
             new Entry

@@ -46,19 +46,24 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 
 - Elegido por Pascual entre varios bocetos. Todo sale de `src/Lista.cs`: una tarjeta de 300 de ancho con filas agrupadas (`Grupo`), separadores **de lado a lado**, un solo botón principal por ventana y botones siempre del ancho de la tarjeta. No poner medidas ni colores sueltos en las ventanas: van en `Tema` y `Lista`.
 - Oscuro de serie; en claro si existe `<carpeta>\claro` («Modo oscuro» en «Más»). Va en la carpeta común porque las burbujas, lanzadas por Claude y Codex, no ven el AppData de verdad. Los iconos del reloj siguen la barra de tareas (`SystemUsesLightTheme`): si no, no se verían.
+- «>» es solo para entrar en otra página; lo que sale fuera lleva «↗» (`Lista.Fuera`) y lo que se hace al momento, nada (`Lista.Hacer`).
+- Teclado: al cambiar de página o repintar, el foco se queda donde estaba (`Popup.Enfocar`). Las filas de datos se leen de una vez (`Leida`).
 - Sin explicaciones en pantalla: lo que no hace falta para entender o decidir va en el texto que sale al pasar el ratón (`ToolTip`) o no va.
 - El color solo avisa: naranja (`Poco`) y rojo (`Mal`). Lo demás es tinta y grises; el único color de adorno es el bichito.
 - Todas las ventanas son transparentes (`AllowsTransparency`) con su propia sombra: al colocarlas hay que descontar `Lista.Sombra`.
 
 ## Permisos en una burbuja
 
-- Claude Code y Codex lanzan `ValleTokens.exe /permiso claude|codex` como hook `PermissionRequest`: la petición entra por la entrada estándar y la respuesta sale por la salida. Cada burbuja es su propio proceso (WPF) y se apilan por orden de llegada con una propiedad de ventana (`BurbujaPermisosOrden`).
+- Claude Code y Codex lanzan `ValleTokens.exe /permiso claude|codex` como hook `PermissionRequest`: la petición entra por la entrada estándar y la respuesta sale por la salida. Cada burbuja es su propio proceso (WPF).
 - **Regla de seguridad:** nunca decide sola. Ante cualquier fallo sale con código 0 y sin escribir nada, y la aplicación pregunta en su ventana. No cambiar esto.
 - Se aparta sin contestar si está en pausa, si es una sesión de Claude sin nadie delante (`claude -p`, `CLAUDE_CODE_SESSION_ATTENDED=0`) o si Codex usa su revisor automático (`approvals_reviewer` del último `turn_context` de la conversación).
 - En Claude, la burbuja y su ventana preguntan a la vez y vale lo primero. Claude no cierra el hook si se contesta en su ventana: lo descubre `PermisosSeguimiento.cs` mirando la conversación (`call-started` o el `tool_result` de esa llamada) y la burbuja se quita sin contestar. Si algo no se puede leer, se queda. En Codex pregunta antes la burbuja; su ventana solo si se pulsa la fila de la sesión. A Codex no se le puede devolver `updatedInput` ni `updatedPermissions`: rechaza la respuesta.
 - Con la × se quita sin contestar: en Claude la pregunta sigue en su ventana y Codex la hace en la suya.
 - Una sola pregunta de Claude se contesta en la burbuja; varias a la vez son solo un aviso que lleva a la sesión.
-- Ninguna burbuja es más alta que la pantalla: lo de en medio se desplaza y los botones quedan siempre a la vista. Si no caben todas, las últimas se pliegan; al pulsar una plegada pasa a ser la primera.
+- **Reparto** (`Reparto.Hacer` en `Flotante.cs`): cada burbuja publica en propiedades de su ventana (`BurbujaPermisos…`) su orden, lo que mide entera, lo justo para usarla y plegada; todas hacen la misma cuenta cada 120 ms y cada una se pone en su sitio. Van por orden de llegada, enteras las que quepan (primero la última que se ha abierto a mano), el resto plegadas con el nombre de su sesión, y si ni así caben, la última dice «+N». Ninguna puede tapar a otra. La ventana del uso se aparta a su izquierda (`Popup.AlLado`).
+- **Nada escondido:** lo que no se ve entero lo dice `Sigue` («Faltan 34 líneas»), pegado a los botones; las rachas de líneas o espacios en blanco se cambian por su número (`SinHuecos`); lo de más de 60.000 caracteres no se puede permitir desde la burbuja; en una edición solo salen las líneas que cambian. Lo que dice Claude de su propio comando va entre comillas y con su nombre. Sin `tool_name` o sin un `tool_input` legible no sale burbuja.
+- «No volver a preguntar» (`TextoRegla`) dice qué y dónde, y no se ofrece si la regla lo abarca todo, borra o va a un sitio desconocido.
+- Los conectores se dicen en español con las tablas de `Palabras`; lo que no esté en ellas sale tal cual.
 - «Más» pone y quita los hooks (`Conexion.Poner(permisos, terminadas)`) en `~\.claude\settings.json` y `~\.codex\hooks.json`, con copia `.antes-de-valletokens`. Codex exige confiar en cada hook desde sus ajustes, y otra vez si cambia la orden. Codex la pasa por PowerShell: con espacios en la ruta va como `& '…'`.
 - Lo que no pasa por un hook se recoge de los avisos de Windows (`wpndatabase.db`, solo lectura): en Claude, los que llevan `tag=permission-`; en Codex, los `scenario="reminder"`.
 - Lo que comparten el icono y los hooks va en `%USERPROFILE%\.valletokens`, no en AppData: Claude y Codex son MSIX y sus procesos escriben ahí en una copia aparte.
@@ -70,9 +75,9 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 - Tres pasos, para no frenar a Claude ni a Codex: el hook `Stop` (y `StopFailure` en Claude) lanza `ValleTokens.exe /terminada claude|codex`, que deja `<carpeta>\terminadas\<app>-<sesión>.json` y sale sin escribir nada; el hilo de los avisos del icono (`Terminadas.Repasar`, cada segundo) abre `/terminadas`; esa ventana enseña una fila por archivo y se cierra cuando no queda ninguno. Sin el icono en marcha no sale nada.
 - No avisa: sesiones sin nadie delante, agentes, encargos internos de Codex (`source` distinto de texto o `exec`, `thread_source` distinto de `user`) ni cuando Claude para a esperar a sus agentes (`background_tasks` en marcha).
 - El aviso se quita solo al ver la sesión, al retomarla (líneas nuevas en su transcripción) o a las 12 h. «Verla» es, en Claude, que su ventana esté delante con el título de la sesión; en Codex, que esté delante, con esa conversación abierta (`desktop-last-route-v1`) y sin constar como no leída (`electron-thread-read-state-v1`), en la tabla `settings` de `.codex-global-state.sqlite`. El `.json` del mismo nombre es el de versiones anteriores y se queda parado: solo se usa si no hay `.sqlite`. Si no se puede leer, el aviso se queda.
-- El título sale de `custom-title` / `ai-title` en la transcripción de Claude y de `session_index.jsonl` en Codex; si no hay, el nombre de la carpeta.
+- Si se le pide algo en los primeros segundos, se sabe por la hora de esa línea (`SigueTras`). El título sale de `custom-title` / `ai-title` en la transcripción de Claude y de `session_index.jsonl` en Codex; si no hay, el nombre de la carpeta.
 - Para abrir la sesión: `claude://code/continue?session=local_<id>` y `codex://threads/<id>`. Ninguno está documentado.
-- Se coloca siempre por debajo de los permisos y, si no cabe, espera escondida.
+- Se coloca siempre por debajo de los permisos. Enseña unas cuatro filas y el resto a un clic; cada una tiene su ×.
 
 ## Reinicios extra
 

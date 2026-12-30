@@ -246,7 +246,7 @@ namespace ValleTokens
             catch (Exception ex)
             {
                 Log.Error("Consultar " + name, ex);
-                return new ServiceState { Name = name, Error = "No se ha podido consultar (" + ex.Message + "). Se reintentará." };
+                return new ServiceState { Name = name, Error = "No se ha podido consultar. Se reintentará." };
             }
         }
 

@@ -14,6 +14,8 @@ Cuando Claude Code o Codex necesitan tu permiso, sale una burbuja a la derecha c
 
 Con la **×** quitas la burbuja sin contestar: la pregunta sigue en Claude o en Codex. Si contestas en la ventana de Claude, la burbuja se quita sola.
 
+Si hay varias, se ven todas: las que no caben abiertas quedan plegadas en una línea con el nombre de su sesión, y se abren al pulsarlas. Cuando un comando, un plan o un correo no se ve entero, la burbuja dice cuántas líneas faltan. «No volver a preguntar» dice qué deja de preguntar y dónde, y no se ofrece para borrar ni para permisos sin límite.
+
 Cuando una sesión termina, o se para por un error, sale un aviso con su título y cómo acaba su respuesta. Se queda hasta que entras en la sesión, le escribes algo o lo quitas. Si Claude tiene agentes trabajando, espera a que acaben.
 
 Cada burbuja lleva el bichito de Claude o el icono de Codex, animado, para saber de un vistazo quién te llama.

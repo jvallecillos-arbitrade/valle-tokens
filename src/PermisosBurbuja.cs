@@ -13,18 +13,21 @@ namespace ValleTokens
     // La burbuja: siempre visible a la derecha, sin robar el teclado, hasta que se contesta.
     class Burbuja : Flotante
     {
-        const int MaxCaracteres = 60000;
+        const double Plegada = 46;      // la cabecera, plegada
 
         readonly Peticion p;
         readonly Respuesta r = new Respuesta();
         readonly List<ToggleButton> opciones = new List<ToggleButton>();
         readonly ScrollViewer marco = new ScrollViewer();
-        StackPanel cuerpo;
+        StackPanel cuerpo, medio;
         Button cabecera;
-        FrameworkElement textos, abrir;
+        FrameworkElement textos, resumen, abrir, derecha;
+        TextBlock ocultas;
         ToggleButton recordar;
         TextBlock falta;
-        int altoAbierta;
+        ScrollViewer detalle;       // lo que se pide, si es largo; null = no hay
+        double altoEntera, altoJusto;
+        bool desplegado;
 
         public static Respuesta Mostrar(Peticion p)
         {
@@ -49,14 +52,20 @@ namespace ValleTokens
         {
             var raiz = new StackPanel();
             raiz.Children.Add(Cabecera());
-            var medio = new StackPanel();
-            var g = new Grupo(FilaSesion(), p.Detalle.Trim() == "" ? null : Bloque(), FilaRecordar());
+            medio = new StackPanel();
+            var g = new Grupo(FilaSesion(), p.Aviso == "" ? null : Lista.Fila(Lista.Texto(p.Aviso, Lista.Letra_, "Mal", FontWeights.SemiBold)), p.Detalle.Trim() == "" ? null : Bloque(), FilaRecordar());
             if (!g.Vacio) medio.Children.Add(g);
             if (p.Pregunta != null) Opciones(medio);
             marco.Content = medio;
             Lista.BarraAlMargen(marco, medio);
             cuerpo = new StackPanel();
             cuerpo.Children.Add(marco);
+            if (p.Pregunta != null)
+            {
+                var sigue = new Sigue(marco, x => "Más opciones", null);
+                sigue.Cerrar();
+                cuerpo.Children.Add(sigue);
+            }
 
             falta = Lista.Texto("Elige una opción", Lista.Letrita, "Mal", FontWeights.SemiBold);
             falta.Margin = new Thickness(12, 8, 12, 0); falta.Visibility = Visibility.Collapsed;
@@ -84,31 +93,42 @@ namespace ValleTokens
             figura.HorizontalAlignment = HorizontalAlignment.Left; figura.VerticalAlignment = VerticalAlignment.Center;
             g.Children.Add(figura);
             string que = p.Descripcion.Trim();
-            textos = (FrameworkElement)Lista.Pila(Lista.Texto(p.Titulo, Lista.Titulo, "Tinta", FontWeights.SemiBold), que == "" ? null : Lista.Pequeno(que.Length <= 300 || p.Pregunta != null ? que : que.Substring(0, 300) + "…"));
+            textos = (FrameworkElement)Lista.Pila(Lista.Texto(p.Titulo, Lista.Titulo, "Tinta", FontWeights.SemiBold), que == "" ? null : Lista.Pequeno(que));
             Grid.SetColumn(textos, 1);
             g.Children.Add(textos);
+            // Plegada: una línea con lo que pide y otra con la sesión
+            var linea1 = Lista.Texto(p.Titulo, Lista.Letra_, "Tinta", FontWeights.SemiBold);
+            var linea2 = Lista.Pequeno(Sesion());
+            foreach (var t in new[] { linea1, linea2 }) { t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; }
+            resumen = (FrameworkElement)Lista.Pila(linea1, linea2.Text == "" ? null : linea2);
+            Grid.SetColumn(resumen, 1);
+            g.Children.Add(resumen);
 
             cabecera = new Button { Style = Lista.Estilo("Cabecera"), Content = g };
-            cabecera.Click += (s, e) => { if (Quieta) { PonerPrimera(); Plegar(false); } };
-            AutomationProperties.SetName(cabecera, p.Titulo);
+            cabecera.Click += (s, e) => { if (Quieta) Elegir(); };
+            AutomationProperties.SetName(cabecera, string.Join(". ", new[] { p.Titulo, Sesion() }.Where(x => x != "")));
 
-            var quitar = new Button { Style = Lista.Estilo("Icono"), Content = Lista.Trazo("M5.5,5.5 L14.5,14.5 M14.5,5.5 L5.5,14.5", 16, 2, "Suave") };
-            quitar.Click += (s, e) => { if (Quieta) Contestar(Decision.Ninguna); };
+            var quitar = Lista.Aspa(() => { if (Quieta) Contestar(Decision.Ninguna); });
             quitar.ToolTip = p.AbrirCierra ? "Quitar. Te lo preguntará " + p.Nombre : "Quitar. Te sigue esperando en " + p.Nombre;
-            AutomationProperties.SetName(quitar, "Quitar");
             abrir = Lista.Trazo("M5,7.5 L10,12.5 L15,7.5", 16, 2, "Suave");
             abrir.IsHitTestVisible = false;
-            var derecha = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 5, 0, 0) };
-            derecha.Children.Add(abrir); derecha.Children.Add(quitar);
+            ocultas = Lista.Pequeno("");
+            ocultas.VerticalAlignment = VerticalAlignment.Center; ocultas.Margin = new Thickness(0, 0, 6, 0); ocultas.Visibility = Visibility.Collapsed;
+            var d = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
+            d.Children.Add(ocultas); d.Children.Add(abrir); d.Children.Add(quitar);
+            derecha = d;
             var todo = new Grid();
             todo.Children.Add(cabecera); todo.Children.Add(derecha);
             return todo;
         }
 
-        // De qué sesión viene: su título o, si no tiene, la carpeta. Lleva a ella.
+        // De qué sesión viene: su título o, si no tiene, la carpeta
+        string Sesion() { return p.Conversacion != "" ? p.Conversacion : string.Join("\\", p.Carpeta.Replace('/', '\\').TrimEnd('\\').Split('\\').Reverse().Take(2).Reverse()); }
+
+        // Lleva a ella
         UIElement FilaSesion()
         {
-            string cual = p.Conversacion != "" ? p.Conversacion : string.Join("\\", p.Carpeta.Replace('/', '\\').TrimEnd('\\').Split('\\').Reverse().Take(2).Reverse());
+            string cual = Sesion();
             bool abre = p.TextoAbrir != null && !p.SoloAviso;       // si solo avisa, para ir está el botón
             if (cual == "" && !abre) return null;
             if (cual == "") cual = p.Nombre;
@@ -129,23 +149,24 @@ namespace ValleTokens
             return f;
         }
 
+        double Tope { get { return p.Pregunta != null ? 120 : p.Monoespaciado ? 190 : 280; } }
+
         UIElement Bloque()
         {
-            string s = p.Detalle.Replace("\r\n", "\n").TrimEnd();
             var t = Lista.Texto("", p.Monoespaciado ? Lista.Letrita : Lista.Letra_, "Tinta", FontWeights.Normal);
             if (p.Monoespaciado) t.FontFamily = Lista.Mono;
-            Colorear(t, s.Length > MaxCaracteres ? s.Substring(0, MaxCaracteres) : s);
-            var caja = new StackPanel { Margin = new Thickness(12, 9, 12, 10) };
-            caja.Children.Add(t);
-            if (s.Length > MaxCaracteres)
+            Colorear(t, p.Detalle.TrimEnd());
+            detalle = new ScrollViewer { MaxHeight = Tope, Content = new Border { Padding = new Thickness(12, 9, 12, 10), Child = t } };
+            AutomationProperties.SetName(detalle, "Detalle");
+            var sigue = new Sigue(detalle, x => { int n = Math.Max(1, (int)Math.Round((x - 10) / t.LineHeight)); return n == 1 ? "Falta 1 línea" : "Faltan " + n.ToString("N0") + " líneas"; }, () =>
             {
-                var m = Lista.Texto("Faltan " + (s.Length - MaxCaracteres).ToString("N0") + " caracteres por enseñar. Míralo entero en " + p.Nombre + " antes de permitirlo", Lista.Letrita, "Mal", FontWeights.SemiBold);
-                m.Margin = new Thickness(0, 8, 0, 0);
-                caja.Children.Add(m);
-            }
-            var sv = new ScrollViewer { MaxHeight = p.Monoespaciado ? 190 : 280, Content = caja };
-            AutomationProperties.SetName(sv, "Detalle");
-            return sv;
+                // La primera vez crece todo lo que deje la pantalla; después, baja
+                if (desplegado) return false;
+                desplegado = true;
+                NoTocar(); Elegir();
+                return true;
+            });
+            return Lista.Pila(detalle, sigue);
         }
 
         // En los cambios de un archivo: su ruta en gris, lo que se quita en rojo y lo que se pone en verde
@@ -153,7 +174,7 @@ namespace ValleTokens
         {
             if (!p.EsCambio) { t.Text = s; return; }
             var lineas = s.Split('\n');
-            Func<int, string> color = i => lineas[i].StartsWith("-") ? "Mal" : lineas[i].StartsWith("+") ? "Mas" : lineas[i].StartsWith("*** ") || i == 0 ? "Suave" : "Tinta";
+            Func<int, string> color = i => lineas[i].StartsWith("-") ? "Mal" : lineas[i].StartsWith("+") ? "Mas" : lineas[i].StartsWith("*** Borrar ") ? "Mal" : lineas[i].StartsWith("*** ") || lineas[i].StartsWith("\u27E8") || i == 0 ? "Suave" : "Tinta";
             for (int i = 0; i < lineas.Length;)
             {
                 int desde = i;
@@ -212,7 +233,12 @@ namespace ValleTokens
             cuerpo.Visibility = si ? Visibility.Collapsed : Visibility.Visible;
             abrir.Visibility = si ? Visibility.Visible : Visibility.Collapsed;
             cabecera.IsHitTestVisible = cabecera.Focusable = si;
-            textos.Margin = new Thickness(0, 0, si ? 44 : 26, 0);
+            textos.Visibility = si ? Visibility.Collapsed : Visibility.Visible;
+            resumen.Visibility = si ? Visibility.Visible : Visibility.Collapsed;
+            textos.Margin = new Thickness(0, 0, 26, 0);
+            cabecera.Height = si ? Plegada : double.NaN;
+            cabecera.Padding = si ? new Thickness(8, 0, 8, 0) : new Thickness(8, 10, 8, 14);
+            derecha.Margin = new Thickness(0, si ? 7 : 5, 0, 0);
             UpdateLayout();
             NoTocar();
         }
@@ -222,19 +248,43 @@ namespace ValleTokens
             if (p.SigueViva != null && !p.SigueViva()) Contestar(Decision.Ninguna);
         }
 
-        // Si no cabe debajo de las demás, se queda en su cabecera hasta que haya sitio.
-        protected override void Ajustar(int y, int alto, int limite, int delante)
+        protected override double AltoMinimo { get { return Plegada + 2 * Lista.Margen; } }
+        protected override double AltoEntera { get { Medir(); return altoEntera; } }
+        protected override double AltoJusto { get { Medir(); return altoJusto; } }
+        void Medir()
         {
-            bool abierta = cuerpo.Visibility == Visibility.Visible;
-            // Nunca más alta que la pantalla: lo de en medio se desplaza y los botones quedan siempre a la vista
-            if (abierta)
+            if (cuerpo.Visibility != Visibility.Visible || medio.DesiredSize.Height == 0) return;
+            double resto = Fijo + medio.DesiredSize.Height, texto = 0;
+            if (detalle != null)
             {
-                double fijo = cabecera.DesiredSize.Height + cuerpo.Children.Cast<UIElement>().Where(x => x != marco).Sum(x => x.DesiredSize.Height) + 2 * Lista.Margen;
-                marco.MaxHeight = Math.Max(120, (limite - Win.ZonaPrincipal().Top) / Escala - 8 - fijo);
+                resto -= detalle.DesiredSize.Height;
+                texto = desplegado ? detalle.ExtentHeight : Math.Min(Tope, detalle.ExtentHeight);
             }
-            if (abierta) altoAbierta = alto;
-            if (abierta && delante > 0 && y + alto > limite) Plegar(true);
-            else if (!abierta && (delante == 0 || y + altoAbierta <= limite)) Plegar(false);
+            altoEntera = resto + texto;
+            altoJusto = Math.Min(altoEntera, p.Pregunta != null ? Fijo + 200 : resto + 80);
+        }
+        // Todo menos lo de en medio, que es lo que se desplaza si no cabe: los botones quedan siempre a la vista
+        double Fijo { get { return cabecera.DesiredSize.Height + cuerpo.Children.Cast<UIElement>().Where(x => x != marco).Sum(x => x.DesiredSize.Height) + 2 * Lista.Margen; } }
+
+        protected override void Ajustar(Sitio s)
+        {
+            if (s.Entera == (cuerpo.Visibility != Visibility.Visible)) Plegar(!s.Entera);
+            if (s.Entera)
+            {
+                double alto = Math.Max(60, s.Alto - Fijo);
+                if (Math.Abs(alto - marco.MaxHeight) > 1) { marco.MaxHeight = alto; if (alto < medio.DesiredSize.Height) NoTocar(); }
+                if (detalle != null && p.Pregunta == null)
+                {
+                    double cabe = Math.Max(60, alto - (medio.DesiredSize.Height - detalle.DesiredSize.Height));
+                    double tope = desplegado ? cabe : Math.Min(Tope, cabe);
+                    if (Math.Abs(tope - detalle.MaxHeight) > 1) detalle.MaxHeight = tope;
+                }
+                else if (detalle != null && desplegado) detalle.MaxHeight = double.PositiveInfinity;
+            }
+            ocultas.Text = "+" + s.Ocultas;
+            ocultas.ToolTip = s.Ocultas + " más esperando";
+            ocultas.Visibility = s.Ocultas > 0 ? Visibility.Visible : Visibility.Collapsed;
+            resumen.Margin = new Thickness(0, 0, s.Ocultas > 0 ? 72 : 44, 0);
         }
     }
 }

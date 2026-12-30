@@ -56,6 +56,13 @@ namespace ValleTokens
                 else if (e.Key == Key.Escape && pagina != Pagina.Uso) Ir(pagina == Pagina.Novedades ? Pagina.Mas : Pagina.Uso, -1);
                 else if (e.Key == Key.Escape) HideNow();
             };
+            // Las novedades son para leer: con las flechas se baja de tres en tres líneas
+            PreviewKeyDown += (s, e) =>
+            {
+                if (pagina != Pagina.Novedades || (e.Key != Key.Down && e.Key != Key.Up)) return;
+                marco.ScrollToVerticalOffset(marco.VerticalOffset + (e.Key == Key.Down ? 57 : -57));
+                e.Handled = true;
+            };
         }
 
         public void HideNow()
@@ -90,6 +97,7 @@ namespace ValleTokens
             tarjeta.MaxHeight = wa.Height / s - 2 * hueco;
             int ancho = (int)Math.Round(Lista.Ancho * s), m = (int)Math.Round(hueco * s), borde = (int)Math.Round(Lista.Sombra.Left * s);
             int x = Math.Min(Math.Max(cursor.X - ancho / 2, wa.Left + m), wa.Right - ancho - m);
+            x = AlLado(x, ancho, m, borde, wa);
             var h = new WindowInteropHelper(this).Handle;
             Win.Colocar(h, x - borde, wa.Top, ancho + 2 * borde, wa.Height);
             Show();
@@ -97,6 +105,29 @@ namespace ValleTokens
             Activate();
             Native.SetForegroundWindow(h);
             Lista.Entrar(tarjeta, 0, barraArriba ? -12 : 12, 200);
+            // Si sale una burbuja con la ventana abierta, se aparta
+            if (aparta != null) aparta.Stop();
+            aparta = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            aparta.Tick += (o, e) =>
+            {
+                if (!IsVisible) { ((System.Windows.Threading.DispatcherTimer)o).Stop(); return; }
+                int otra = AlLado(x, ancho, m, borde, wa);
+                if (otra == x) return;
+                x = otra;
+                Win.Colocar(h, x - borde, wa.Top, ancho + 2 * borde, wa.Height);
+            };
+            aparta.Start();
+        }
+        System.Windows.Threading.DispatcherTimer aparta;
+
+        // Las burbujas van siempre por encima: si llegan a la altura de la tarjeta, la ventana va a su lado
+        int AlLado(int x, int ancho, int m, int borde, System.Drawing.Rectangle wa)
+        {
+            tarjeta.UpdateLayout();
+            double s = (double)ancho / Lista.Ancho;
+            int alto = (int)(tarjeta.ActualHeight * s) + m;
+            var b = Win.Burbujas().Select(z => Win.Rect(z.H)).Where(z => z.Right - borde > x && z.Left + borde < x + ancho && z.Top < wa.Bottom && z.Bottom - borde > wa.Bottom - alto).ToList();
+            return b.Count == 0 ? x : Math.Max(wa.Left + m, Math.Min(x, b.Min(z => z.Left) + borde - ancho - m));
         }
 
         // Los datos han cambiado
@@ -104,9 +135,12 @@ namespace ValleTokens
 
         void Ir(Pagina p, int lado)
         {
+            var antes = pagina;
             pagina = p; pintado = "";
             Pintar();
             marco.ScrollToTop();
+            // Al entrar, el teclado queda en «Volver»; al volver, en la fila por la que se entró
+            Enfocar(lado > 0 ? "Volver" : antes == Pagina.Novedades ? "Novedades, " + Log.Version : "Más");
             Lista.Entrar(cuerpo, 24 * lado, 0, 200);
         }
 
@@ -116,9 +150,30 @@ namespace ValleTokens
             string firma = pagina + "|" + Firma();
             if (firma == pintado) return;
             pintado = firma;
+            var con = IsKeyboardFocusWithin ? Keyboard.FocusedElement as DependencyObject : null;
+            string foco = con == null ? "" : AutomationProperties.GetName(con);
             cuerpo.Children.Clear();
             arriba.Child = pagina == Pagina.Uso ? null : Vuelta(pagina == Pagina.Mas ? "Más" : "Novedades", pagina == Pagina.Mas ? Pagina.Uso : Pagina.Mas);
             foreach (var x in pagina == Pagina.Uso ? Uso() : pagina == Pagina.Mas ? Mas() : Novedades()) if (x != null) cuerpo.Children.Add(x);
+            if (foco != "") Enfocar(foco);
+        }
+
+        // Al rehacer la ventana, el teclado sigue donde estaba
+        void Enfocar(string nombre)
+        {
+            tarjeta.UpdateLayout();
+            var x = Dentro(tarjeta).OfType<Control>().FirstOrDefault(z => z.Focusable && AutomationProperties.GetName(z) == nombre);
+            if (x != null) x.Focus();
+        }
+
+        static IEnumerable<DependencyObject> Dentro(DependencyObject de)
+        {
+            for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(de); i++)
+            {
+                var h = System.Windows.Media.VisualTreeHelper.GetChild(de, i);
+                yield return h;
+                foreach (var n in Dentro(h)) yield return n;
+            }
         }
 
         string Firma()
@@ -165,21 +220,20 @@ namespace ValleTokens
             bool primero = true;
             foreach (var s in Servicios())
             {
-                yield return Lista.Rotulo(s.Name, Figuras.Crear(s.Name.ToLowerInvariant(), 1.25, 14, Gesto.Quieta, "Suave"), primero);
+                yield return Lista.Rotulo(s.Name, Figuras.Crear(s.Name.ToLowerInvariant(), 1.25, 14, Gesto.Quieta, "Suave"), primero, s.Limits.Count > 0 ? "Te queda" : null);
                 primero = false;
                 var g = new List<UIElement>();
                 foreach (var l in s.Limits) g.Add(Limite(l));
                 string edad = Edad(s), extra = Extra(s);
-                if (edad != "") g.Add(new Border { Padding = new Thickness(12, 8, 12, 8), Child = Lista.Pequeno(edad) });
+                if (edad != "") g.Add(new Border { Padding = new Thickness(12, 8, 12, 8), Child = Lista.Pila(s.Error == null || s.ActionLabel != null ? null : Lista.Pequeno(s.Error), Lista.Pequeno(edad)) });
                 if (s.ActionLabel != null)
                 {
-                    var b = Lista.Ir(s.ActionLabel, (string)null, s.Action ?? (() => { }));
-                    b.ToolTip = s.Error;
-                    g.Add(b);
+                    string error = s.Error ?? "";
+                    g.Add(Lista.Ir(s.ActionLabel + ". " + error, Lista.Linea(Lista.Pila(Lista.Normal(s.ActionLabel), error == "" ? null : Lista.Pequeno(error)), Lista.Salida()), s.Action ?? (() => { })));
                 }
                 else if (s.Limits.Count == 0) g.Add(Lista.Fila(Lista.Pequeno(s.Error ?? "Consultando…")));
                 if (extra != "")
-                    g.Add(Lista.Ir("Reinicio extra, " + extra + ", " + Reinicios.Credito, Lista.Linea(Lista.Pila(Lista.Normal("Reinicio extra"), Lista.Pequeno(extra), Lista.Pequeno(Reinicios.Credito)), Lista.Flecha()), () => Abrir(Reinicios.Web)));
+                    g.Add(Lista.Ir("Reinicio extra, " + extra + ", " + Reinicios.Credito, Lista.Linea(Lista.Pila(Lista.Normal("Reinicio extra"), Lista.Pequeno(extra), Lista.Pequeno(Reinicios.Credito)), Lista.Salida()), () => Abrir(Reinicios.Web)));
                 yield return new Grupo(g.ToArray());
             }
             yield return new Grupo(Lista.Ir("Más", (string)null, () => Ir(Pagina.Mas, 1))) { Margin = new Thickness(0, 8, 0, 0) };
@@ -206,10 +260,8 @@ namespace ValleTokens
                 d.Children.Add(c);
             }
             d.Children.Add(t);
-            var f = Lista.Fila(d);
-            if (l.Resets.HasValue) f.ToolTip = Look.ResetText(l.Resets.Value);
-            AutomationProperties.SetName(f, nombre + ": te queda el " + Look.Pct(Look.Left(l.Percent)));
-            return f;
+            string cuando = l.Resets.HasValue ? Look.ResetText(l.Resets.Value) : null;
+            return new Leida(nombre + ": te queda el " + Look.Pct(Look.Left(l.Percent)) + (cuando == null ? "" : ". " + cuando), Lista.Fila(d)) { ToolTip = cuando };
         }
 
         // ---------- Más ----------
@@ -231,12 +283,12 @@ namespace ValleTokens
             yield return new Grupo(
                 Lista.Interruptor("Modo oscuro", null, Tema.Oscuro, si => { Tema.Oscuro = si; Repintar(); }),
                 Installer.IsInstalled ? Lista.Interruptor("Arrancar con Windows", null, Installer.Autostart, si => { Installer.SetAutostart(si); Settings.SetBool("autostart", si); Settings.Save(); }) : null,
-                Lista.Ir("Probar los avisos", (string)null, () => { HideNow(); app.Probar(); }),
+                Lista.Hacer("Probar los avisos", () => { HideNow(); app.Probar(); }),
                 Lista.Ir("Novedades", Log.Version, () => Ir(Pagina.Novedades, 1)));
             yield return new Grupo(
-                Lista.Ir("Uso en claude.ai", (string)null, () => Abrir("https://claude.ai/settings/usage")),
-                Lista.Ir("Uso en ChatGPT", (string)null, () => Abrir("https://chatgpt.com/codex/settings/usage")),
-                Reinicios.Activo ? Lista.Ir("Reinicios extra", "The Reset Index", () => Abrir(Reinicios.Web)) : null) { Margin = new Thickness(0, 8, 0, 0) };
+                Lista.Fuera("Uso en claude.ai", () => Abrir("https://claude.ai/settings/usage")),
+                Lista.Fuera("Uso en ChatGPT", () => Abrir("https://chatgpt.com/codex/settings/usage")),
+                Lista.Fuera("The Reset Index", () => Abrir(Reinicios.Web))) { Margin = new Thickness(0, 8, 0, 0) };
         }
 
         // Tras tocar un ajuste se vuelve a leer, cuando el interruptor ha acabado de moverse: si no se ha podido cambiar, lo dice
@@ -251,7 +303,7 @@ namespace ValleTokens
         {
             var v = Lista.Texto(valor, Lista.Letra_, "Tinta", FontWeights.SemiBold);
             v.VerticalAlignment = VerticalAlignment.Center;
-            return Lista.Fila(Lista.Linea(Lista.Normal(nombre), v));
+            return new Leida(nombre + ": " + valor, Lista.Fila(Lista.Linea(Lista.Normal(nombre), v)));
         }
 
         void Abrir(string url)
@@ -264,21 +316,29 @@ namespace ValleTokens
 
         IEnumerable<UIElement> Novedades()
         {
-            yield return new Grupo(Lista.Ir(buscar, (string)null, Buscar));
-            foreach (var v in Changelog.All)
-            {
-                yield return Lista.Rotulo(v.Version + " · " + v.Date, null, false);
-                var filas = new List<UIElement> { Parrafo(v.Title, Lista.Letra_, "Tinta", FontWeights.SemiBold) };
-                filas.AddRange(v.Items.Select(i => (UIElement)Parrafo(i, Lista.Letra_, "Tinta", FontWeights.Normal)));
-                yield return new Grupo(filas.ToArray());
-            }
+            yield return new Grupo(Lista.Hacer(buscar, Buscar));
+            var v = Changelog.All[0];
+            yield return Lista.Rotulo(v.Version + " · " + v.Date, null, false);
+            yield return new Grupo(Parrafos(v.Title, v.Items), Lista.Fuera("Versiones anteriores", () => Abrir(Updater.Web)));
             yield return Lista.Rotulo("Tus datos", null, false);
             yield return new Grupo(
-                Parrafo("Salen de las sesiones de Claude Code y de Codex de este equipo y se piden solo a Anthropic y a OpenAI.", Lista.Letra_, "Tinta", FontWeights.Normal),
-                Lista.Ir("Ver el registro", (string)null, () => Abrir(Log.File_)));
+                Parrafos(null, "Salen de las sesiones de Claude Code y de Codex de este equipo y se piden solo a Anthropic y a OpenAI."),
+                Lista.Fuera("Ver el registro", () => Abrir(Log.File_)));
         }
 
-        static UIElement Parrafo(string s, double tam, string color, FontWeight peso) { return new Border { Padding = new Thickness(12, 8, 12, 8), Child = Lista.Texto(s, tam, color, peso) }; }
+        // Texto para leer: sin separadores, que son de las filas que se pulsan
+        static UIElement Parrafos(string titulo, params string[] textos)
+        {
+            var p = new StackPanel { Margin = new Thickness(12, 10, 12, 12) };
+            if (titulo != null) p.Children.Add(Lista.Texto(titulo, Lista.Letra_, "Tinta", FontWeights.SemiBold));
+            foreach (var x in textos)
+            {
+                var t = Lista.Normal(x);
+                if (p.Children.Count > 0) t.Margin = new Thickness(0, 8, 0, 0);
+                p.Children.Add(t);
+            }
+            return p;
+        }
 
         void Buscar()
         {
