@@ -160,14 +160,14 @@ namespace ValleTokens
     {
         public static readonly Color Bg = Color.FromArgb(32, 32, 32);
         public static readonly Color Border = Color.FromArgb(64, 64, 64);
-        static readonly Color Fg = Color.FromArgb(242, 242, 242);
-        static readonly Color Dim = Color.FromArgb(158, 158, 158);
+        public static readonly Color Fg = Color.FromArgb(242, 242, 242);
+        public static readonly Color Dim = Color.FromArgb(158, 158, 158);
         static readonly Color Track = Color.FromArgb(62, 62, 62);
         static readonly Color Line = Color.FromArgb(52, 52, 52);
         static readonly Color Bar = Color.FromArgb(230, 230, 230);
         public static readonly Color Orange = Color.FromArgb(245, 166, 35);
         public static readonly Color Red = Color.FromArgb(255, 99, 88);
-        static readonly Color HoverBg = Color.FromArgb(58, 58, 58);
+        public static readonly Color HoverBg = Color.FromArgb(58, 58, 58);
         static readonly CultureInfo Es = new CultureInfo("es-ES");
 
         public static readonly Color Yellow = Color.FromArgb(242, 208, 75);

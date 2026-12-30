@@ -17,8 +17,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCopyright("ValleTokens")]
 // sin esto, .NET usa el manejo antiguo de rutas y no admite las de más de 260 caracteres (\\?\)
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace ValleTokens
 {
@@ -31,6 +31,9 @@ namespace ValleTokens
         [STAThread]
         static int Main(string[] args)
         {
+            // lanzado por Claude o por Codex para preguntar por un permiso: ni instalación, ni icono, ni mensajes
+            if (Permisos.EsOrden(args)) return Permisos.Ejecutar(args);
+
             Log.HookExceptions();
             var a = new HashSet<string>(args.Select(x => x.ToLowerInvariant()));
 

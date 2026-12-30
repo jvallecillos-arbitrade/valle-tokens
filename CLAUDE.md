@@ -40,6 +40,17 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 
 **Privacidad:** los tokens de sesión solo se leen en este equipo y solo se mandan al dominio oficial de cada servicio (y el de renovación, a Anthropic). Nunca se apuntan en el registro. A GitHub solo se pregunta por la última versión, con User-Agent `ValleTokens/<versión>`.
 
+## Permisos en una burbuja
+
+- Claude Code y Codex lanzan `ValleTokens.exe /permiso claude|codex` como hook `PermissionRequest`: la petición entra por la entrada estándar y la respuesta sale por la salida. Cada burbuja es su propio proceso (WPF) y se apilan por orden de llegada con una propiedad de ventana (`BurbujaPermisosOrden`).
+- **Regla de seguridad:** nunca decide sola. Ante cualquier fallo sale con código 0 y sin escribir nada, y la aplicación pregunta en su ventana. No cambiar esto.
+- Se aparta sin contestar si está en pausa, si es una sesión de Claude sin nadie delante (`claude -p`, `CLAUDE_CODE_SESSION_ATTENDED=0`) o si Codex usa su revisor automático (`approvals_reviewer` del último `turn_context` de la conversación).
+- En Claude, la burbuja y su ventana preguntan a la vez y vale lo primero. En Codex pregunta antes la burbuja; su ventana solo si se pulsa «Decidir en Codex». A Codex no se le puede devolver `updatedInput` ni `updatedPermissions`: rechaza la respuesta.
+- El menú pone y quita el hook (`Conexion`) en `~\.claude\settings.json` y `~\.codex\hooks.json`, con copia `.antes-de-valletokens`. Codex exige confiar en el hook desde sus ajustes, y otra vez si cambia la orden. Codex la pasa por PowerShell: con espacios en la ruta va como `& '…'`.
+- Lo que no pasa por un hook se recoge de los avisos de Windows (`wpndatabase.db`, solo lectura): en Claude, los que llevan `tag=permission-`; en Codex, los `scenario="reminder"`.
+- Lo que comparten el icono y los hooks va en `%USERPROFILE%\.valletokens`, no en AppData: Claude y Codex son MSIX y sus procesos escriben ahí en una copia aparte.
+- Pruebas: `VALLETOKENS_PERMISOS=<carpeta>` cambia esa carpeta y lee los avisos de `<carpeta>\avisos.db`; con `CLAUDE_CONFIG_DIR` y `CODEX_HOME` no se tocan los ajustes reales.
+
 ## Probar sin intervención
 
 `VALLETOKENS_TEST=<carpeta> ValleTokens.exe` consulta de verdad Claude y Codex, cuenta los tokens y guarda en la carpeta:
@@ -55,6 +66,7 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 - `src/TrayApp.cs`: icono (`NotifyIcon` con menú nativo `ContextMenu`), consulta cada 5 min (`refresh.minutes`) en otro hilo, al abrir la ventana si los datos tienen más de 1 min y al volver de suspensión; si falla, se siguen viendo los últimos datos buenos. Código de color por lo que **queda** de cada límite (`Look.LevelOf`): amarillo ≤ 20 %, naranja ≤ 10 %, rojo ≤ 5 % (`color.amarillo`, `color.naranja`, `color.rojo` en `config.txt`); se usa en las barras, el porcentaje y el icono. Aviso con globo cada vez que un límite cambia de color (una vez por color, límite y ventana, `alerts.sent`). `TrayIcon` dibuja lo gastado del límite más alto, o lo que queda si `icon.show=queda` (se elige con el clic derecho); sobre amarillo el número va en negro. `TrayPromote` pone el icono a la vista en Windows 11 una sola vez si el usuario no ha decidido nada (`HKCU\Control Panel\NotifyIconSettings\*\IsPromoted`).
 - `src/Popup.cs`: la ventana junto al reloj, dibujada a mano (`Look.Render`) en píxeles reales: la app es **PerMonitorV2** (`app.manifest`) y la escala sale del monitor donde está el ratón. Se cierra al perder el foco o con Esc; F5 actualiza. Esquinas redondeadas de Windows 11 con DWM.
 - `src/AboutForm.cs`: `Changelog` y la ventana Acerca de (se crea con escala de sistema, `Native.WithSystemDpi`, porque WinForms no se lleva bien con PerMonitorV2).
+- `src/Permisos.cs` (hook y lectura de peticiones), `src/PermisosBurbuja.cs` (la ventana, con los colores de `Look`), `src/PermisosAvisos.cs` (avisos de Windows) y `src/PermisosConexion.cs` (hooks en los ajustes).
 - `src/Installer.cs`, `src/Updater.cs`: instalación y actualizaciones.
 - `src/Log.cs`: registro (`%APPDATA%\ValleTokens\registro.txt`) y `Settings` (`config.txt`: `refresh.minutes`, `alerts`, `autostart`, `update.auto`, `update.lastCheck`, `tray.promoted`).
 

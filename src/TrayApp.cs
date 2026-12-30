@@ -20,7 +20,7 @@ namespace ValleTokens
         readonly Popup popup;
         readonly System.Windows.Forms.Timer timer;
         readonly ContextMenu menu;
-        MenuItem miAutostart, miAlerts;
+        MenuItem miAutostart, miAlerts, miPermissions;
         Icon currentIcon;
         DateTime lastRun = DateTime.MinValue, credsSeen = DateTime.MinValue;
         Updater.Info pendingUpdate;
@@ -50,6 +50,7 @@ namespace ValleTokens
             SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == PowerModes.Resume) popup.BeginInvoke(new Action(() => RefreshNow(false))); };
 
             RefreshNow(false);
+            Avisos.Vigilar();
 
             if (mode == "novedades")
                 Balloon("Actualizado a la " + Log.Version, Changelog.All[0].Title + ". Pulsa el icono para ver tu uso.", false);
@@ -97,6 +98,10 @@ namespace ValleTokens
             m.MenuItems.Add("Uso de Codex en ChatGPT", (s, e) => Open("https://chatgpt.com/codex/settings/usage"));
             m.MenuItems.Add("Iniciar sesión en Claude Code…", (s, e) => ClaudeSource.StartLogin());
             m.MenuItems.Add("-");
+            miPermissions = new MenuItem("Permisos en una burbuja fija", (s, e) => TogglePermissions());
+            m.MenuItems.Add(miPermissions);
+            m.MenuItems.Add("Probar la burbuja de permisos", (s, e) => System.Diagnostics.Process.Start(Conexion.Exe, Permisos.OrdenProbar));
+            m.MenuItems.Add("-");
             miAutostart = new MenuItem("Arrancar con Windows", (s, e) =>
             {
                 bool on = !Installer.Autostart;
@@ -123,11 +128,27 @@ namespace ValleTokens
             m.MenuItems.Add("Salir", (s, e) => Quit());
             m.Popup += (s, e) =>
             {
+                miPermissions.Checked = Conexion.Activa;
                 miAutostart.Checked = Installer.Autostart;
                 miAutostart.Enabled = Installer.IsInstalled;
                 miAlerts.Checked = Settings.GetBool("alerts", true);
             };
             return m;
+        }
+
+        void TogglePermissions()
+        {
+            try
+            {
+                if (Conexion.Activa) { Conexion.Desconectar(); return; }
+                if (Conexion.Conectar())
+                    Balloon("Falta un paso en Codex", "En sus ajustes, abre Hooks y pulsa Confiar en el de ValleTokens. Hasta entonces, Codex preguntará en su ventana.", false);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Activar o desactivar la burbuja de permisos", ex);
+                Balloon("No se han podido cambiar los permisos", ex.Message, false);
+            }
         }
 
         public void ShowMenu(Control c)

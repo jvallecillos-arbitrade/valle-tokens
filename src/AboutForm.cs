@@ -18,6 +18,17 @@ namespace ValleTokens
         {
             new Entry
             {
+                Version = "1.1.0", Date = "30 de diciembre de 2026", Title = "Los permisos, en una burbuja fija",
+                Items = new[]
+                {
+                    "Cuando Claude Code o Codex necesitan tu permiso, sale una burbuja a la derecha que se queda hasta que respondes: Permitir, Denegar o abrir la aplicación.",
+                    "También sirve para contestar las preguntas de Claude y aprobar sus planes.",
+                    "Nunca decide sola: si algo falla, la aplicación pregunta en su ventana, como siempre.",
+                    "Viene desactivada. Se activa con el clic derecho en el icono, en «Permisos en una burbuja fija». En Codex hay que confiar en ella una vez, en sus ajustes, en Hooks.",
+                }
+            },
+            new Entry
+            {
                 Version = "1.0.1", Date = "14 de diciembre de 2026", Title = "Código de color y más claro lo que queda",
                 Items = new[]
                 {
