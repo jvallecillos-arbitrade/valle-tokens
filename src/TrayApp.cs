@@ -20,7 +20,7 @@ namespace ValleTokens
         readonly Popup popup;
         readonly System.Windows.Forms.Timer timer;
         readonly ContextMenu menu;
-        MenuItem miAutostart, miAlerts, miPermissions;
+        MenuItem miAutostart, miAlerts, miPermissions, miFinished;
         Icon currentIcon;
         DateTime lastRun = DateTime.MinValue, credsSeen = DateTime.MinValue;
         Updater.Info pendingUpdate;
@@ -93,15 +93,29 @@ namespace ValleTokens
             show.DefaultItem = true;
             m.MenuItems.Add(show);
             m.MenuItems.Add("Actualizar ahora", (s, e) => RefreshNow(true));
-            m.MenuItems.Add("-");
             m.MenuItems.Add("Uso en claude.ai", (s, e) => Open("https://claude.ai/settings/usage"));
             m.MenuItems.Add("Uso de Codex en ChatGPT", (s, e) => Open("https://chatgpt.com/codex/settings/usage"));
-            m.MenuItems.Add("Iniciar sesión en Claude Code…", (s, e) => ClaudeSource.StartLogin());
             m.MenuItems.Add("-");
-            miPermissions = new MenuItem("Permisos en una burbuja fija", (s, e) => TogglePermissions());
+            miPermissions = new MenuItem("Pedirme los permisos en una burbuja", (s, e) => ToggleBubbles(!Conexion.ConPermisos, Conexion.ConTerminadas));
+            miFinished = new MenuItem("Avisarme cuando termine una sesión", (s, e) => ToggleBubbles(Conexion.ConPermisos, !Conexion.ConTerminadas));
+            miAlerts = new MenuItem("Avisarme cuando un límite cambie de color", (s, e) =>
+            {
+                Settings.SetBool("alerts", !Settings.GetBool("alerts", true));
+                Settings.Save();
+            });
             m.MenuItems.Add(miPermissions);
-            m.MenuItems.Add("Probar la burbuja de permisos", (s, e) => System.Diagnostics.Process.Start(Conexion.Exe, Permisos.OrdenProbar));
+            m.MenuItems.Add(miFinished);
+            m.MenuItems.Add(miAlerts);
+            m.MenuItems.Add("Probar las burbujas", (s, e) =>
+            {
+                Terminadas.Probar();
+                System.Diagnostics.Process.Start(Conexion.Exe, Permisos.OrdenProbar);
+            });
             m.MenuItems.Add("-");
+            var miUsed = new MenuItem("Lo gastado (sube hasta 100)", (s, e) => SetIconMode(false));
+            var miLeft = new MenuItem("Lo que te queda (baja hasta 0)", (s, e) => SetIconMode(true));
+            miUsed.RadioCheck = miLeft.RadioCheck = true;
+            m.MenuItems.Add(new MenuItem("Número del icono", new[] { miUsed, miLeft }));
             miAutostart = new MenuItem("Arrancar con Windows", (s, e) =>
             {
                 bool on = !Installer.Autostart;
@@ -110,44 +124,35 @@ namespace ValleTokens
                 Settings.Save();
             });
             m.MenuItems.Add(miAutostart);
-            var miUsed = new MenuItem("El icono muestra lo gastado (sube hasta 100)", (s, e) => SetIconMode(false));
-            var miLeft = new MenuItem("El icono muestra lo que te queda (baja hasta 0)", (s, e) => SetIconMode(true));
-            miUsed.RadioCheck = miLeft.RadioCheck = true;
-            m.MenuItems.Add(miUsed);
-            m.MenuItems.Add(miLeft);
-            m.Popup += (s, e) => { miLeft.Checked = IconShowsLeft; miUsed.Checked = !IconShowsLeft; };
-            miAlerts = new MenuItem("Avisar cuando un límite cambie de color", (s, e) =>
-            {
-                Settings.SetBool("alerts", !Settings.GetBool("alerts", true));
-                Settings.Save();
-            });
-            m.MenuItems.Add(miAlerts);
+            m.MenuItems.Add("Iniciar sesión en Claude Code…", (s, e) => ClaudeSource.StartLogin());
+            m.MenuItems.Add("-");
             m.MenuItems.Add("Buscar actualizaciones", (s, e) => CheckUpdates(true));
             m.MenuItems.Add("Acerca de ValleTokens y novedades…", (s, e) => AboutForm.ShowAbout(this));
-            m.MenuItems.Add("-");
             m.MenuItems.Add("Salir", (s, e) => Quit());
             m.Popup += (s, e) =>
             {
-                miPermissions.Checked = Conexion.Activa;
+                miPermissions.Checked = Conexion.ConPermisos;
+                miFinished.Checked = Conexion.ConTerminadas;
+                miAlerts.Checked = Settings.GetBool("alerts", true);
+                miLeft.Checked = IconShowsLeft;
+                miUsed.Checked = !IconShowsLeft;
                 miAutostart.Checked = Installer.Autostart;
                 miAutostart.Enabled = Installer.IsInstalled;
-                miAlerts.Checked = Settings.GetBool("alerts", true);
             };
             return m;
         }
 
-        void TogglePermissions()
+        void ToggleBubbles(bool permissions, bool finished)
         {
             try
             {
-                if (Conexion.Activa) { Conexion.Desconectar(); return; }
-                if (Conexion.Conectar())
-                    Balloon("Falta un paso en Codex", "En sus ajustes, abre Hooks y pulsa Confiar en el de ValleTokens. Hasta entonces, Codex preguntará en su ventana.", false);
+                if (Conexion.Poner(permissions, finished))
+                    Balloon("Falta un paso en Codex", "En sus ajustes, abre Hooks y pulsa Confiar en los de ValleTokens. Hasta entonces, Codex sigue como siempre.", false);
             }
             catch (Exception ex)
             {
-                Log.Error("Activar o desactivar la burbuja de permisos", ex);
-                Balloon("No se han podido cambiar los permisos", ex.Message, false);
+                Log.Error("Activar o desactivar las burbujas", ex);
+                Balloon("No se han podido cambiar los ajustes", ex.Message, false);
             }
         }
 

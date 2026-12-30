@@ -46,10 +46,20 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 - **Regla de seguridad:** nunca decide sola. Ante cualquier fallo sale con código 0 y sin escribir nada, y la aplicación pregunta en su ventana. No cambiar esto.
 - Se aparta sin contestar si está en pausa, si es una sesión de Claude sin nadie delante (`claude -p`, `CLAUDE_CODE_SESSION_ATTENDED=0`) o si Codex usa su revisor automático (`approvals_reviewer` del último `turn_context` de la conversación).
 - En Claude, la burbuja y su ventana preguntan a la vez y vale lo primero. En Codex pregunta antes la burbuja; su ventana solo si se pulsa «Decidir en Codex». A Codex no se le puede devolver `updatedInput` ni `updatedPermissions`: rechaza la respuesta.
-- El menú pone y quita el hook (`Conexion`) en `~\.claude\settings.json` y `~\.codex\hooks.json`, con copia `.antes-de-valletokens`. Codex exige confiar en el hook desde sus ajustes, y otra vez si cambia la orden. Codex la pasa por PowerShell: con espacios en la ruta va como `& '…'`.
+- El menú pone y quita los hooks (`Conexion.Poner(permisos, terminadas)`) en `~\.claude\settings.json` y `~\.codex\hooks.json`, con copia `.antes-de-valletokens`. Codex exige confiar en cada hook desde sus ajustes, y otra vez si cambia la orden. Codex la pasa por PowerShell: con espacios en la ruta va como `& '…'`.
 - Lo que no pasa por un hook se recoge de los avisos de Windows (`wpndatabase.db`, solo lectura): en Claude, los que llevan `tag=permission-`; en Codex, los `scenario="reminder"`.
 - Lo que comparten el icono y los hooks va en `%USERPROFILE%\.valletokens`, no en AppData: Claude y Codex son MSIX y sus procesos escriben ahí en una copia aparte.
-- Pruebas: `VALLETOKENS_PERMISOS=<carpeta>` cambia esa carpeta y lee los avisos de `<carpeta>\avisos.db`; con `CLAUDE_CONFIG_DIR` y `CODEX_HOME` no se tocan los ajustes reales.
+- Pruebas: pasar siempre `/permiso…` o `/terminada…` literales. Con otra orden el exe ofrece instalarse, y Git Bash convierte `/terminadas` en una ruta si no se pone `MSYS_NO_PATHCONV=1`.
+- `VALLETOKENS_PERMISOS=<carpeta>` cambia esa carpeta y lee los avisos de `<carpeta>\avisos.db`; con `CLAUDE_CONFIG_DIR` y `CODEX_HOME` no se tocan los ajustes reales.
+
+## Aviso de sesión terminada
+
+- Tres pasos, para no frenar a Claude ni a Codex: el hook `Stop` (y `StopFailure` en Claude) lanza `ValleTokens.exe /terminada claude|codex`, que deja `<carpeta>\terminadas\<app>-<sesión>.json` y sale sin escribir nada; el hilo de los avisos del icono (`Terminadas.Repasar`, cada segundo) abre `/terminadas`; esa ventana enseña una fila por archivo y se cierra cuando no queda ninguno. Sin el icono en marcha no sale nada.
+- No avisa: sesiones sin nadie delante, agentes, encargos internos de Codex (`source` distinto de texto o `exec`, `thread_source` distinto de `user`) ni cuando Claude para a esperar a sus agentes (`background_tasks` en marcha).
+- El aviso se quita solo al ver la sesión, al retomarla (líneas nuevas en su transcripción) o a las 12 h. «Verla» es, en Claude, que su ventana esté delante con el título de la sesión; en Codex, que esté delante y la conversación no conste como no leída en `.codex-global-state.json`.
+- El título sale de `custom-title` / `ai-title` en la transcripción de Claude y de `session_index.jsonl` en Codex; si no hay, el nombre de la carpeta.
+- Para abrir la sesión: `claude://code/continue?session=local_<id>` y `codex://threads/<id>`. Ninguno está documentado.
+- Se coloca siempre por debajo de los permisos y, si no cabe, espera escondida.
 
 ## Probar sin intervención
 
@@ -66,7 +76,8 @@ Ninguna de estas fuentes es oficial ni está documentada; pueden cambiar.
 - `src/TrayApp.cs`: icono (`NotifyIcon` con menú nativo `ContextMenu`), consulta cada 5 min (`refresh.minutes`) en otro hilo, al abrir la ventana si los datos tienen más de 1 min y al volver de suspensión; si falla, se siguen viendo los últimos datos buenos. Código de color por lo que **queda** de cada límite (`Look.LevelOf`): amarillo ≤ 20 %, naranja ≤ 10 %, rojo ≤ 5 % (`color.amarillo`, `color.naranja`, `color.rojo` en `config.txt`); se usa en las barras, el porcentaje y el icono. Aviso con globo cada vez que un límite cambia de color (una vez por color, límite y ventana, `alerts.sent`). `TrayIcon` dibuja lo gastado del límite más alto, o lo que queda si `icon.show=queda` (se elige con el clic derecho); sobre amarillo el número va en negro. `TrayPromote` pone el icono a la vista en Windows 11 una sola vez si el usuario no ha decidido nada (`HKCU\Control Panel\NotifyIconSettings\*\IsPromoted`).
 - `src/Popup.cs`: la ventana junto al reloj, dibujada a mano (`Look.Render`) en píxeles reales: la app es **PerMonitorV2** (`app.manifest`) y la escala sale del monitor donde está el ratón. Se cierra al perder el foco o con Esc; F5 actualiza. Esquinas redondeadas de Windows 11 con DWM.
 - `src/AboutForm.cs`: `Changelog` y la ventana Acerca de (se crea con escala de sistema, `Native.WithSystemDpi`, porque WinForms no se lleva bien con PerMonitorV2).
-- `src/Permisos.cs` (hook y lectura de peticiones), `src/PermisosBurbuja.cs` (la ventana, con los colores de `Look`), `src/PermisosAvisos.cs` (avisos de Windows) y `src/PermisosConexion.cs` (hooks en los ajustes).
+- `src/Flotante.cs`: lo común de las burbujas (ventana WPF, estilos con los colores de `Look`, colocación, medio segundo sin aceptar clics al salir o moverse). `src/Figuras.cs`: el bichito de Claude (dibujado por puntos, igual que en Claude Code) y el icono de Codex (el de la app instalada), con sus gestos; `Figuras.Pintar` para la ventana del uso. `src/Terminadas.cs`: el aviso de sesión terminada.
+- `src/Permisos.cs` (hook y lectura de peticiones), `src/PermisosBurbuja.cs` (la ventana), `src/PermisosAvisos.cs` (avisos de Windows) y `src/PermisosConexion.cs` (hooks en los ajustes).
 - `src/Installer.cs`, `src/Updater.cs`: instalación y actualizaciones.
 - `src/Log.cs`: registro (`%APPDATA%\ValleTokens\registro.txt`) y `Settings` (`config.txt`: `refresh.minutes`, `alerts`, `autostart`, `update.auto`, `update.lastCheck`, `tray.promoted`).
 

@@ -82,7 +82,7 @@ namespace ValleTokens
         {
             Log.Info("Desinstalando.");
             StopRunning();
-            try { Conexion.Desconectar(); } catch (Exception ex) { Log.Error("Quitar los hooks de permisos", ex); }
+            try { Conexion.Poner(false, false); } catch (Exception ex) { Log.Error("Quitar los hooks de permisos", ex); }
             SetAutostart(false);
             try { File.Delete(StartMenuLink); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }

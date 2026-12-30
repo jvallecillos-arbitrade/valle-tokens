@@ -18,13 +18,16 @@ namespace ValleTokens
         {
             new Entry
             {
-                Version = "1.1.0", Date = "30 de diciembre de 2026", Title = "Los permisos, en una burbuja fija",
+                Version = "1.1.0", Date = "30 de diciembre de 2026", Title = "Los permisos y los avisos de fin, en una burbuja fija",
                 Items = new[]
                 {
                     "Cuando Claude Code o Codex necesitan tu permiso, sale una burbuja a la derecha que se queda hasta que respondes: Permitir, Denegar o abrir la aplicación.",
                     "También sirve para contestar las preguntas de Claude y aprobar sus planes.",
                     "Nunca decide sola: si algo falla, la aplicación pregunta en su ventana, como siempre.",
-                    "Viene desactivada. Se activa con el clic derecho en el icono, en «Permisos en una burbuja fija». En Codex hay que confiar en ella una vez, en sus ajustes, en Hooks.",
+                    "Cuando una sesión de Claude Code o de Codex termina, sale un aviso con su título y cómo acaba su respuesta. Se queda hasta que entras en ella, y con un clic te lleva allí.",
+                    "El bichito de Claude y el icono de Codex, animados, para saber de un vistazo quién te llama. Si Windows tiene las animaciones quitadas, se quedan quietos.",
+                    "Las dos cosas vienen desactivadas. Se activan con el clic derecho en el icono. En Codex hay que confiar en ellas una vez, en sus ajustes, en Hooks.",
+                    "La ventana del uso, más limpia: iconos de Claude y de Codex, una sola línea para la hora de los datos y enlaces y botones más fáciles de pulsar.",
                 }
             },
             new Entry
@@ -94,7 +97,7 @@ namespace ValleTokens
             var sub = new Label
             {
                 Text = "Lo que te queda de Claude y de Codex, junto al reloj.\r\n" +
-                       (Installer.RunningInstalled ? "Instalada en " + Installer.InstallDir : inst != "" ? "Instalada: la " + inst + " · esta: la " + Log.Version : "Sin instalar (se está usando desde " + Application.StartupPath + ")"),
+                       (Installer.RunningInstalled ? "Instalada en " + Installer.InstallDir : inst != "" ? "Tienes instalada la " + inst + " y esta es la " + Log.Version : "Sin instalar (se está usando desde " + Application.StartupPath + ")"),
                 AutoSize = false, Location = new Point(22, 54), Size = new Size(480, 40), ForeColor = Color.FromArgb(170, 170, 170)
             };
             var notes = new TextBox
@@ -129,7 +132,7 @@ namespace ValleTokens
             var sb = new StringBuilder();
             foreach (var e in Changelog.All)
             {
-                sb.Append(e.Version).Append(" · ").Append(e.Title).Append(" (").Append(e.Date).Append(")\r\n");
+                sb.Append(e.Version).Append(": ").Append(e.Title).Append(" (").Append(e.Date).Append(")\r\n");
                 foreach (var i in e.Items) sb.Append("  • ").Append(i).Append("\r\n");
                 sb.Append("\r\n");
             }

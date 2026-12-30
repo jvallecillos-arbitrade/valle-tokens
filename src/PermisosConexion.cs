@@ -10,59 +10,59 @@ using Dic = System.Collections.Generic.Dictionary<string, object>;
 
 namespace ValleTokens
 {
-    // Pone y quita el hook «PermissionRequest» en los ajustes de Claude Code (settings.json) y de Codex (hooks.json).
-    // Solo toca la entrada de ValleTokens: lo demás queda igual, y antes de cada cambio se guarda una copia al lado.
+    // Pone y quita los hooks de ValleTokens en los ajustes de Claude Code (settings.json) y de Codex (hooks.json).
+    // Solo toca sus entradas: lo demás queda igual, y antes de cada cambio se guarda una copia al lado.
     static class Conexion
     {
-        const string Evento = "PermissionRequest";
+        const string Permiso = "PermissionRequest", Fin = "Stop", FinConError = "StopFailure";   // el último, solo en Claude
         const int UnDia = 86400;    // lo que Claude y Codex esperan la respuesta antes de preguntar ellos
 
         public static string Exe { get { return System.Windows.Forms.Application.ExecutablePath; } }
         static string AjustesClaude { get { return Path.Combine(ClaudeSource.ConfigDir, "settings.json"); } }
         static string AjustesCodex { get { return Path.Combine(CodexSource.Dir, "hooks.json"); } }
 
-        static Dic HookClaude
+        static Dic HookClaude(string orden, int espera)
         {
-            get { return new Dic { { "type", "command" }, { "command", Exe }, { "args", new object[] { Permisos.Orden, "claude" } }, { "timeout", UnDia } }; }
+            return new Dic { { "type", "command" }, { "command", Exe }, { "args", new object[] { orden, "claude" } }, { "timeout", espera } };
         }
 
-        static Dic HookCodex
+        static Dic HookCodex(string orden, int espera)
         {
-            get
-            {
-                // Codex en Windows pasa la orden por PowerShell: una ruta con espacios entre comillas dobles no se ejecuta
-                string exe = Regex.IsMatch(Exe, @"^[\w:\\.\-]+$") ? Exe : "& '" + Exe.Replace("'", "''") + "'";
-                return new Dic { { "type", "command" }, { "command", exe + " " + Permisos.Orden + " codex" }, { "timeout", UnDia } };
-            }
+            // Codex en Windows pasa la orden por PowerShell: una ruta con espacios entre comillas dobles no se ejecuta
+            string exe = Regex.IsMatch(Exe, @"^[\w:\\.\-]+$") ? Exe : "& '" + Exe.Replace("'", "''") + "'";
+            return new Dic { { "type", "command" }, { "command", exe + " " + orden + " codex" }, { "timeout", espera } };
         }
 
-        public static bool Activa
+        public static bool ConPermisos { get { return Puesto("permisos", Permiso, Permisos.Orden, UnDia); } }
+        public static bool ConTerminadas { get { return Puesto("terminadas", Fin, Terminadas.Orden, 10); } }
+
+        static bool Puesto(string que, string evento, string orden, int espera)
         {
-            get
-            {
-                try { return !Permisos.EnPausa && (Tiene(AjustesClaude, HookClaude) || Tiene(AjustesCodex, HookCodex)); }
-                catch (Exception ex) { Log.Error("Mirar los hooks de permisos", ex); return false; }
-            }
+            try { return !Permisos.EnPausa(que) && (Tiene(AjustesClaude, evento, HookClaude(orden, espera)) || Tiene(AjustesCodex, evento, HookCodex(orden, espera))); }
+            catch (Exception ex) { Log.Error("Mirar los hooks", ex); return false; }
         }
 
-        // Devuelve si ha cambiado el hook de Codex: entonces hay que confiar en él desde los ajustes de Codex.
-        public static bool Conectar()
+        // Deja puestos los que se piden y quita los demás. Devuelve si Codex tiene uno nuevo: hay que confiar en él en sus ajustes.
+        public static bool Poner(bool permisos, bool terminadas)
         {
             bool claude = Directory.Exists(ClaudeSource.ConfigDir), codex = Directory.Exists(CodexSource.Dir);
-            if (!claude && !codex) throw new InvalidOperationException("No se ha encontrado ni Claude Code ni Codex en este equipo.");
-            if (claude) Cambiar(AjustesClaude, HookClaude);
-            bool cambiado = codex && Cambiar(AjustesCodex, HookCodex);
-            Permisos.EnPausa = false;
-            Log.Info("Burbuja de permisos activada.");
-            return cambiado;
-        }
-
-        public static void Desconectar()
-        {
-            Permisos.EnPausa = true;
-            Cambiar(AjustesClaude, null);
-            Cambiar(AjustesCodex, null);
-            Log.Info("Burbuja de permisos desactivada.");
+            if ((permisos || terminadas) && !claude && !codex) throw new InvalidOperationException("No se ha encontrado ni Claude Code ni Codex en este equipo.");
+            // al quitar, primero la pausa: aunque luego falle algo, deja de salir
+            if (!permisos) Permisos.Pausar("permisos", true);
+            if (!terminadas) Permisos.Pausar("terminadas", true);
+            if (claude) Cambiar(AjustesClaude, new Dic {
+                { Permiso, permisos ? HookClaude(Permisos.Orden, UnDia) : null },
+                { Fin, terminadas ? HookClaude(Terminadas.Orden, 10) : null },
+                { FinConError, terminadas ? HookClaude(Terminadas.Orden, 10) : null } });
+            bool nuevo = codex && (permisos && !Tiene(AjustesCodex, Permiso, HookCodex(Permisos.Orden, UnDia)) ||
+                terminadas && !Tiene(AjustesCodex, Fin, HookCodex(Terminadas.Orden, 10)));
+            if (codex) Cambiar(AjustesCodex, new Dic {
+                { Permiso, permisos ? HookCodex(Permisos.Orden, UnDia) : null },
+                { Fin, terminadas ? HookCodex(Terminadas.Orden, 10) : null } });
+            if (permisos) Permisos.Pausar("permisos", false);
+            if (terminadas) Permisos.Pausar("terminadas", false);
+            Log.Info("Burbujas: permisos " + (permisos ? "sí" : "no") + ", sesiones terminadas " + (terminadas ? "sí" : "no") + ".");
+            return nuevo;
         }
 
         static bool EsMio(Dic hook)
@@ -70,52 +70,26 @@ namespace ValleTokens
             return Json.Texto(hook, "command").IndexOf("ValleTokens.exe", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        static bool Tiene(string ruta, Dic hook)
+        static bool Tiene(string ruta, string evento, Dic hook)
         {
             if (!File.Exists(ruta)) return false;
             string buscado = J.Serialize(hook);
-            return Json.Lista(J.Obj(J.Parse(File.ReadAllText(ruta)), "hooks"), Evento)
+            return Json.Lista(J.Obj(J.Parse(File.ReadAllText(ruta)), "hooks"), evento)
                 .SelectMany(g => Json.Lista(g, "hooks")).Any(h => J.Serialize(h) == buscado);
         }
 
-        // hook = null para quitarlo. Si el archivo no se entiende, salta la excepción y no se toca.
-        static bool Cambiar(string ruta, Dic hook)
+        // De cada evento, el hook que debe quedar; null para quitarlo. Si el archivo no se entiende, salta la excepción y no se toca.
+        static bool Cambiar(string ruta, Dic eventos)
         {
             string antes = File.Exists(ruta) ? File.ReadAllText(ruta) : "";
-            if (antes.Trim() == "" && hook == null) return false;
+            if (antes.Trim() == "" && eventos.Values.All(h => h == null)) return false;
             var d = antes.Trim() == "" ? new Dic() : J.Parse(antes);
             if (d == null || d.ContainsKey("hooks") && J.Obj(d, "hooks") == null)
                 throw new InvalidDataException(ruta + " no tiene el formato esperado.");
             string igual = J.Serialize(d);
 
             var hooks = J.Obj(d, "hooks") ?? new Dic();
-            object lista;
-            var grupos = new List<object>();
-            if (hooks.TryGetValue(Evento, out lista))
-            {
-                if (!(lista is IList)) throw new InvalidDataException(ruta + " no tiene el formato esperado.");
-                grupos.AddRange(((IList)lista).Cast<object>());
-            }
-
-            bool puesto = hook == null;
-            foreach (var g in grupos.OfType<Dic>().ToArray())
-            {
-                var suyos = Json.Lista(g, "hooks").ToArray();
-                if (!suyos.Any(EsMio)) continue;
-                var quedan = new List<object>();
-                foreach (var h in suyos)
-                {
-                    if (!EsMio(h)) { quedan.Add(h); continue; }
-                    if (puesto) continue;
-                    quedan.Add(hook);   // en su mismo sitio: Codex recuerda la confianza por la posición
-                    puesto = true;
-                }
-                if (quedan.Count == 0) grupos.Remove(g);
-                else g["hooks"] = quedan.ToArray();
-            }
-            if (!puesto) grupos.Add(new Dic { { "hooks", new object[] { hook } } });
-
-            if (grupos.Count > 0) hooks[Evento] = grupos.ToArray(); else hooks.Remove(Evento);
+            foreach (var e in eventos) CambiarEvento(ruta, hooks, e.Key, (Dic)e.Value);
             if (hooks.Count > 0) d["hooks"] = hooks; else d.Remove("hooks");
             string esperado = J.Serialize(d);
             if (esperado == igual) return false;
@@ -132,6 +106,38 @@ namespace ValleTokens
             else File.Move(nuevo, ruta);
             Log.Info("Cambiado " + ruta + ".");
             return true;
+        }
+
+        static void CambiarEvento(string ruta, Dic hooks, string evento, Dic hook)
+        {
+            object lista;
+            var grupos = new List<object>();
+            if (hooks.TryGetValue(evento, out lista))
+            {
+                if (!(lista is IList)) throw new InvalidDataException(ruta + " no tiene el formato esperado.");
+                grupos.AddRange(((IList)lista).Cast<object>());
+            }
+
+            bool puesto = hook == null, tocado = false;
+            foreach (var g in grupos.OfType<Dic>().ToArray())
+            {
+                var suyos = Json.Lista(g, "hooks").ToArray();
+                if (!suyos.Any(EsMio)) continue;
+                tocado = true;
+                var quedan = new List<object>();
+                foreach (var h in suyos)
+                {
+                    if (!EsMio(h)) { quedan.Add(h); continue; }
+                    if (puesto) continue;
+                    quedan.Add(hook);   // en su mismo sitio: Codex recuerda la confianza por la posición
+                    puesto = true;
+                }
+                if (quedan.Count == 0) grupos.Remove(g);
+                else g["hooks"] = quedan.ToArray();
+            }
+            if (!puesto) { grupos.Add(new Dic { { "hooks", new object[] { hook } } }); tocado = true; }
+            if (!tocado) return;
+            if (grupos.Count > 0) hooks[evento] = grupos.ToArray(); else hooks.Remove(evento);
         }
 
         // JSON con sangría de dos espacios, como lo escriben Claude Code y Codex (JavaScriptSerializer lo deja en una línea)

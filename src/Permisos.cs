@@ -13,6 +13,7 @@ namespace ValleTokens
 {
     // Permisos de Claude Code y de Codex en una burbuja fija. Claude y Codex lanzan este mismo exe como hook
     // («/permiso claude», «/permiso codex»): lee la petición por la entrada, enseña la burbuja y contesta por la salida.
+    // También el aviso de sesión terminada («/terminada claude», «/terminada codex»): ver Terminadas.cs.
     // Regla de seguridad: nunca decide solo. Si algo falla, sale sin contestar y la aplicación pregunta como siempre.
     static class Permisos
     {
@@ -26,21 +27,20 @@ namespace ValleTokens
         public static readonly string Carpeta = !string.IsNullOrEmpty(Prueba) ? Prueba
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".valletokens");
 
-        static readonly string Pausa = Path.Combine(Carpeta, "permisos-en-pausa");
-
-        // Al desactivarla, las sesiones ya abiertas conservan el hook: con la pausa, la burbuja se aparta también en ellas.
-        public static bool EnPausa
+        // Al desactivar algo, las sesiones ya abiertas conservan el hook: con la pausa, se aparta también en ellas.
+        public static bool EnPausa(string que) { return File.Exists(Path.Combine(Carpeta, que + "-en-pausa")); }
+        public static void Pausar(string que, bool si)
         {
-            get { return File.Exists(Pausa); }
-            set
-            {
-                if (!value) { File.Delete(Pausa); return; }
-                Directory.CreateDirectory(Carpeta);
-                File.WriteAllText(Pausa, "");
-            }
+            string f = Path.Combine(Carpeta, que + "-en-pausa");
+            Directory.CreateDirectory(Carpeta);   // la primera vez no existe, y sin ella tampoco se puede borrar
+            if (!si) { File.Delete(f); return; }
+            File.WriteAllText(f, "");
         }
 
-        public static bool EsOrden(string[] args) { return args.Length > 0 && args[0].StartsWith(Orden, StringComparison.OrdinalIgnoreCase); }
+        public static bool EsOrden(string[] args)
+        {
+            return args.Length > 0 && (args[0].StartsWith(Orden, StringComparison.OrdinalIgnoreCase) || args[0].StartsWith(Terminadas.Orden, StringComparison.OrdinalIgnoreCase));
+        }
 
         public static int Ejecutar(string[] args)
         {
@@ -48,7 +48,9 @@ namespace ValleTokens
             {
                 if (args[0] == OrdenAviso) return Avisos.Mostrar(args);
                 if (args[0] == OrdenProbar) return Hook.Probar();
-                return args.Length > 1 && (args[1] == "claude" || args[1] == "codex") ? Hook.Ejecutar(args[1]) : 0;
+                if (args[0] == Terminadas.OrdenVentana) return Terminadas.Mostrar();
+                if (args.Length < 2 || args[1] != "claude" && args[1] != "codex") return 0;
+                return args[0] == Terminadas.Orden ? Terminadas.Apuntar(args[1]) : args[0] == Orden ? Hook.Ejecutar(args[1]) : 0;
             }
             catch (Exception e)
             {
@@ -131,6 +133,7 @@ namespace ValleTokens
     {
         public string App;              // "claude" | "codex"
         public string Carpeta = "";
+        public string Conversacion = "";    // el título de la sesión que pregunta, si lo tiene
         public string Titulo = "";
         public string Descripcion = "";
         public string Detalle = "";
@@ -142,7 +145,16 @@ namespace ValleTokens
         public List<Pregunta> Preguntas = new List<Pregunta>();
         public Func<bool> SigueViva;    // null = hasta que se conteste
         public string Nombre { get { return App == "codex" ? "Codex" : "Claude"; } }
-        public string Aumid { get { return App == "codex" ? "OpenAI.Codex_2p2nqsd0c76g0!App" : "Claude_pzs8sxrjxfjjc!Claude"; } }
+        public const string AumidCodex = "OpenAI.Codex_2p2nqsd0c76g0!App", AumidClaude = "Claude_pzs8sxrjxfjjc!Claude";
+        public string Enlace;           // abre la sesión que pregunta; null = la aplicación sin más
+        public void Abrir() { Win.Abrir(Enlace, App == "codex" ? AumidCodex : AumidClaude); }
+
+        // Enlaces propios de cada aplicación a una de sus sesiones
+        public static string EnlaceA(string app, string sesion)
+        {
+            if (app == "codex") return Regex.IsMatch(sesion ?? "", "^[0-9a-f-]{36}$") ? "codex://threads/" + sesion : null;
+            return Regex.IsMatch(sesion ?? "", "^local_[A-Za-z0-9-]{1,64}$") ? "claude://code/continue?session=" + sesion : null;
+        }
     }
 
     enum Decision { Ninguna, Si, No }
@@ -161,15 +173,13 @@ namespace ValleTokens
             string crudo;
             using (var r = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false))) crudo = r.ReadToEnd();
             var d = J.Parse(crudo);
-            if (d == null || Json.Texto(d, "hook_event_name") != "PermissionRequest" || Permisos.EnPausa) return 0;
+            if (d == null || Json.Texto(d, "hook_event_name") != "PermissionRequest" || Permisos.EnPausa("permisos")) return 0;
 
             string herramienta = Json.Texto(d, "tool_name");
             string sesion = Json.Texto(d, "session_id");
             if (app == "claude")
             {
-                // Tareas sin nadie delante (claude -p, scripts): que sigan como siempre, sin quedarse esperando.
-                string origen = Environment.GetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT") ?? "";
-                if (Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ATTENDED") == "0" || origen.StartsWith("sdk-")) return 0;
+                if (!ConAlguien) return 0;
                 sesion = Environment.GetEnvironmentVariable("CLAUDE_CODE_HOST_SESSION_ID") ?? sesion;
             }
             else
@@ -187,6 +197,8 @@ namespace ValleTokens
             Registro.Anotar(app, sesion, "abre", herramienta);
             var padres = new Padres();
             p.SigueViva = padres.Vivos;
+            p.Enlace = Peticion.EnlaceA(app, sesion);
+            p.Conversacion = Terminadas.Titulo(app, sesion, Json.Texto(d, "transcript_path"));
             var r2 = Burbuja.Mostrar(p);
             Registro.Anotar(app, sesion, r2.Decision == Decision.Si ? "permitido" : r2.Decision == Decision.No ? "denegado" : "sin contestar", herramienta);
 
@@ -197,6 +209,16 @@ namespace ValleTokens
                 using (var o = Console.OpenStandardOutput()) { o.Write(bytes, 0, bytes.Length); o.Flush(); }
             }
             return 0;
+        }
+
+        // Tareas de Claude sin nadie delante (claude -p, scripts): que sigan como siempre, sin burbujas.
+        public static bool ConAlguien
+        {
+            get
+            {
+                string origen = Environment.GetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT") ?? "";
+                return Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ATTENDED") != "0" && !origen.StartsWith("sdk-");
+            }
         }
 
         static string Salida(string app, Dic d, Respuesta r)
@@ -295,7 +317,7 @@ namespace ValleTokens
             else if (h == "ExitPlanMode")
             {
                 p.Titulo = "¿Aprobar este plan?"; p.TextoSi = "Aprobar plan"; p.TextoNo = "Seguir planificando";
-                p.Detalle = Json.Texto(e, "plan"); p.Monoespaciado = false;
+                p.Detalle = Regex.Replace(Json.Texto(e, "plan"), @"(?m)^#{1,6}[ \t]+", ""); p.Monoespaciado = false;
             }
             else if (h == "Bash" || h == "PowerShell" || h == "Monitor") { p.Titulo = "¿Ejecutar este comando?"; p.Detalle = Json.Texto(e, "command"); }
             else if (h == "apply_patch") { p.Titulo = "¿Aplicar estos cambios?"; p.Detalle = Json.Texto(e, "command"); }
@@ -379,6 +401,23 @@ namespace ValleTokens
             }
             catch (Exception) { }
         }
+        // La primera ventana de quien lo ha lanzado: la terminal o el editor donde corre la sesión
+        public static IntPtr Ventana()
+        {
+            try
+            {
+                var mapa = Win.PadresDeProcesos();
+                int id = Process.GetCurrentProcess().Id;
+                for (int i = 0; i < 12 && mapa.TryGetValue(id, out id) && id > 4; i++)
+                {
+                    IntPtr h = Process.GetProcessById(id).MainWindowHandle;
+                    if (h != IntPtr.Zero) return h;
+                }
+            }
+            catch (Exception) { }
+            return IntPtr.Zero;
+        }
+
         public bool Vivos()
         {
             try { return cadena.All(p => !p.HasExited); } catch (Exception) { return true; }

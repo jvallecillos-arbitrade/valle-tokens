@@ -163,7 +163,7 @@ namespace ValleTokens
         public static readonly Color Fg = Color.FromArgb(242, 242, 242);
         public static readonly Color Dim = Color.FromArgb(158, 158, 158);
         static readonly Color Track = Color.FromArgb(62, 62, 62);
-        static readonly Color Line = Color.FromArgb(52, 52, 52);
+        public static readonly Color Line = Color.FromArgb(52, 52, 52);
         static readonly Color Bar = Color.FromArgb(230, 230, 230);
         public static readonly Color Orange = Color.FromArgb(245, 166, 35);
         public static readonly Color Red = Color.FromArgb(255, 99, 88);
@@ -206,16 +206,19 @@ namespace ValleTokens
                 {
                     var st = services[si];
                     if (si > 0) y = Separator(g, x, w, y, s);
-                    TextRenderer.DrawText(g, st.Name, fTitle, new Point(x, y), Fg, flags);
+                    int fw = Figuras.Pintar(g, st.Name, x, y + S(1), S(20));
+                    TextRenderer.DrawText(g, st.Name, fTitle, new Point(x + (fw > 0 ? fw + S(10) : 0), y), Fg, flags);
                     if (!string.IsNullOrEmpty(st.Plan))
-                        TextRenderer.DrawText(g, st.Plan, fSmall, new Rectangle(x, y + S(4), w, S(18)), Dim, flags | TextFormatFlags.Right);
-                    y += S(30);
+                        TextRenderer.DrawText(g, st.Plan, fSmall, new Rectangle(x, y + Ascent(fTitle) - Ascent(fSmall), w, S(18)), Dim, flags | TextFormatFlags.Right);
+                    y += S(32);
+                    // el porcentaje va centrado en su línea: lo pequeño que lo acompaña se apoya en su misma base
+                    int small = (S(20) - TextRenderer.MeasureText(g, "0", fPct, Size.Empty, flags).Height) / 2 + Ascent(fPct) - Ascent(fSmall);
                     foreach (var l in st.Limits)
                     {
                         // «65 % gastado» a la derecha: el número en grande y la palabra en pequeño
                         var c = Level(l.Percent);
                         int usedW = TextRenderer.MeasureText(g, "gastado", fSmall, Size.Empty, flags).Width;
-                        TextRenderer.DrawText(g, "gastado", fSmall, new Rectangle(x, y + S(2), w, S(20)), Dim, flags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                        TextRenderer.DrawText(g, "gastado", fSmall, new Rectangle(x, y + small, w, S(20)), Dim, flags | TextFormatFlags.Right);
                         int pctRight = w - usedW - S(5);
                         int pctW = TextRenderer.MeasureText(g, Pct(l.Percent), fPct, Size.Empty, flags).Width;
                         TextRenderer.DrawText(g, Pct(l.Percent), fPct, new Rectangle(x, y, pctRight, S(20)), LevelOf(l.Percent) > 0 ? c : Fg, flags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
@@ -240,7 +243,7 @@ namespace ValleTokens
                         if (st.ActionLabel != null)
                         {
                             y = Button(g, st.ActionLabel, fLabel, x, y, s, hits, hover, st.Action);
-                            y += S(6);
+                            y += S(12);
                         }
                     }
                     else if (st.Limits.Count == 0)
@@ -256,37 +259,46 @@ namespace ValleTokens
                     TextRenderer.DrawText(g, "Tokens de Claude Code hoy", fLabel, new Rectangle(x, y, w - S(80), S(20)), Fg, flags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
                     TextRenderer.DrawText(g, Tokens(m.Tokens.Today), fPct, new Rectangle(x, y, w, S(20)), Fg, flags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
                     y += S(24);
-                    TextRenderer.DrawText(g, "Últimos 7 días: " + Tokens(m.Tokens.Week) + " · en este equipo", fSmall, new Rectangle(x, y, w, S(18)), Dim, flags | TextFormatFlags.EndEllipsis);
-                    y += S(20);
+                    TextRenderer.DrawText(g, "Últimos 7 días, en este equipo", fSmall, new Rectangle(x, y, w - S(80), S(18)), Dim, flags | TextFormatFlags.EndEllipsis);
+                    TextRenderer.DrawText(g, Tokens(m.Tokens.Week), fSmall, new Rectangle(x, y, w, S(18)), Dim, flags | TextFormatFlags.Right);
+                    y += S(30);
                 }
 
                 // pie: cuándo se actualizó, enlaces y botones
                 y = Separator(g, x, w, y, s);
+                var ages = new List<string>();
                 foreach (var st in services)
                 {
-                    string t;
-                    if (st.Updated == DateTime.MinValue) t = st.Name + ": sin datos";
-                    else if (st.Source == "escritorio") t = st.Name + ": datos de la app de Claude, " + Ago(st.Updated);
-                    else t = st.Name + " actualizado " + Ago(st.Updated);
-                    TextRenderer.DrawText(g, t, fSmall, new Rectangle(x, y, w - S(70), S(18)), Dim, flags | TextFormatFlags.EndEllipsis);
-                    y += S(18);
+                    if (st.Updated == DateTime.MinValue) ages.Add(st.Name + ": sin datos");
+                    else if (st.Source == "escritorio") ages.Add(st.Name + ": datos de la app de Claude, " + Ago(st.Updated));
+                    else ages.Add(st.Name + " actualizado " + Ago(st.Updated));
                 }
-                // botones de actualizar y de menú, arriba a la derecha del pie
-                int ib = S(30), iy = y - S(36) - S(6);
-                var rRefresh = new Rectangle(x + w - 2 * ib - S(4), iy, ib, ib);
-                var rMenu = new Rectangle(x + w - ib, iy, ib, ib);
+                // lo normal es que los dos sean de la misma consulta: con decirlo una vez basta
+                if (ages[0].Replace(services[0].Name, "") == ages[1].Replace(services[1].Name, "") && services[0].Updated != DateTime.MinValue)
+                    ages = new List<string> { "Actualizado " + Ago(services[0].Updated) };
+                // botones de actualizar y de menú, a la derecha del pie y centrados con su texto
+                int ib = S(36), iy = ages.Count == 1 ? y - S(8) : y, ty = iy + (ib - ages.Count * S(18)) / 2;
+                foreach (var t in ages)
+                {
+                    TextRenderer.DrawText(g, t, fSmall, new Rectangle(x, ty, w - 2 * ib - S(8), S(18)), Dim, flags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                    ty += S(18);
+                }
+                y = iy + ib;
+                int edge = S(10);   // el dibujo del botón es más pequeño que su zona: así queda a ras del margen
+                var rMenu = new Rectangle(x + w - ib + edge, iy, ib, ib);
+                var rRefresh = new Rectangle(rMenu.X - ib, iy, ib, ib);
                 IconButton(g, m.Busy ? "" : "", fIcon, rRefresh, hits, hover, refresh);
                 IconButton(g, "", fIcon, rMenu, hits, hover, menu);
 
-                y += S(8);
-                int lx = x;
-                lx = Link(g, "Uso en claude.ai", fLink, lx, y, s, hits, hover, Opener(services[0].UsageUrl));
-                TextRenderer.DrawText(g, "·", fSmall, new Point(lx + S(8), y), Dim, flags);
+                y += S(ages.Count == 1 ? 4 : 10);
+                int lx = Link(g, "Uso en claude.ai", fLink, x, y, s, hits, hover, Opener(services[0].UsageUrl));
                 Link(g, "Uso en ChatGPT", fLink, lx + S(20), y, s, hits, hover, Opener(services[1].UsageUrl));
                 y += S(20) + S(14);
             }
             return y;
         }
+
+        static int Ascent(Font f) { return (int)Math.Round(f.Size * f.FontFamily.GetCellAscent(f.Style) / f.FontFamily.GetEmHeight(f.Style)); }
 
         static Action Opener(string url)
         {
@@ -335,14 +347,15 @@ namespace ValleTokens
             var r = new Rectangle(x, y, sz.Width, sz.Height);
             bool hot = hits != null && hover == hits.Count;
             TextRenderer.DrawText(g, text, f, r, hot ? Color.White : Color.FromArgb(214, 214, 214), TextFormatFlags.NoPadding);
-            if (hits != null) hits.Add(new Popup.Hit { R = r, A = a });
+            // se puede pulsar un poco por fuera de la letra
+            if (hits != null) hits.Add(new Popup.Hit { R = Rectangle.Inflate(r, (int)(6 * s), (int)(8 * s)), A = a });
             return x + sz.Width;
         }
 
         static int Button(Graphics g, string text, Font f, int x, int y, float s, List<Popup.Hit> hits, int hover, Action a)
         {
             var sz = TextRenderer.MeasureText(g, text, f, Size.Empty, TextFormatFlags.NoPadding);
-            var r = new Rectangle(x, y, sz.Width + (int)Math.Round(28 * s), (int)Math.Round(32 * s));
+            var r = new Rectangle(x, y, sz.Width + (int)Math.Round(32 * s), (int)Math.Round(40 * s));
             bool hot = hits != null && hover == hits.Count;
             var old = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;

@@ -27,13 +27,14 @@ namespace ValleTokens
                     Thread.Sleep(1000);
                     try
                     {
+                        Terminadas.Repasar();
                         pendientes.AddRange(Notificaciones.Nuevas(ref ultimo));
                         // dos segundos de margen: si el mismo permiso ya tiene su burbuja con botones, el aviso sobra
                         foreach (var a in pendientes.Where(x => (DateTime.UtcNow - x.Llegada).TotalSeconds > 2).ToArray())
                         {
                             pendientes.Remove(a);
-                            if (!Conexion.Activa || Registro.HuboBurbuja(a.Sesion, a.Llegada)) continue;
-                            Process.Start(Conexion.Exe, string.Join(" ", Permisos.OrdenAviso, a.App, a.Orden, B64(a.Titulo), B64(a.Texto)));
+                            if (!Conexion.ConPermisos || Registro.HuboBurbuja(a.Sesion, a.Llegada)) continue;
+                            Process.Start(Conexion.Exe, string.Join(" ", Permisos.OrdenAviso, a.App, a.Orden, B64(a.Titulo), B64(a.Texto), B64(a.Sesion)));
                         }
                     }
                     catch (Exception x) { Log.Error("Mirar los avisos de Windows", x); }
@@ -54,12 +55,13 @@ namespace ValleTokens
             {
                 App = a[1], Titulo = (a[1] == "codex" ? "Codex" : "Claude") + " espera tu respuesta",
                 Descripcion = Traductor.Visible((DeB64(a[3]) + "\n" + DeB64(a[4])).Trim()),
-                TextoSi = "Abrir " + (a[1] == "codex" ? "Codex" : "Claude"), TextoNo = "Cerrar"
+                TextoSi = "Abrir " + (a[1] == "codex" ? "Codex" : "Claude"), TextoNo = "Cerrar",
+                Enlace = a.Length > 5 ? Peticion.EnlaceA(a[1], DeB64(a[5])) : null
             };
             // Cuando la aplicación retira su propio aviso es que ya está contestado.
             p.SigueViva = () => { ausencias = Notificaciones.Existe(orden) ? 0 : ausencias + 1; return ausencias < 2; };
             Registro.Anotar(p.App, "", "aviso", "");
-            if (Burbuja.Mostrar(p).Decision == Decision.Si) Win.AbrirApp(p.Aumid);
+            if (Burbuja.Mostrar(p).Decision == Decision.Si) p.Abrir();
             return 0;
         }
     }
