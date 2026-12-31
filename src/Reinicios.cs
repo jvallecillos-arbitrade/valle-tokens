@@ -13,8 +13,8 @@ namespace ValleTokens
     // le cita con un enlace. No sabe nada de la cuenta del usuario, y a la petición no se le añade ningún dato suyo.
     class Reinicio
     {
-        public string App, Estado, Enlace;       // Estado: announced, overdue, estimate, none
-        public DateTime? Proximo, Desde, Hasta;  // Proximo: lo más tarde que lo han prometido. Desde y Hasta: solo una suposición
+        public string App, Estado, Enlace;       // Estado: announced, overdue, estimate (una suposición: no se enseña), none
+        public DateTime? Proximo;                // lo más tarde que lo han prometido
         public DateTime? Ultimo;
         public bool UltimoSinHora, Guardado;     // Guardado: no se aplica solo, hay que activarlo antes de que caduque
         public string UltimoEnlace;
@@ -22,7 +22,6 @@ namespace ValleTokens
         public string Nombre { get { return App == "codex" ? "Codex" : "Claude"; } }
         public bool Anunciado { get { return Estado == "announced" && (!Proximo.HasValue || Proximo.Value > DateTime.Now); } }
         public bool Tarde { get { return Estado == "overdue" || Estado == "announced" && !Anunciado; } }
-        public bool Supuesto { get { return Estado == "estimate" && Desde.HasValue && Hasta.HasValue && Hasta.Value > DateTime.Now; } }
     }
 
     static class Reinicios
@@ -35,33 +34,36 @@ namespace ValleTokens
         static string etag;
         static bool ocupado;
         static DateTime proxima = DateTime.MinValue;
+        static Dictionary<string, Reinicio> ultimos;    // lo último que se sabe, para no volver a preguntar antes de tiempo
 
         public static bool Activo { get { return Settings.GetBool("resets", false); } }
 
-        public static void Activar(bool si)
+        // false si no se ha podido guardar. Apagar y encender no adelanta la siguiente consulta.
+        public static bool Activar(bool si)
         {
-            Settings.SetBool("resets", si);
-            Settings.Save();
-            etag = null; proxima = DateTime.MinValue;
-            if (!si) foreach (var a in Apps) Terminadas.QuitarReinicio(a);
+            if (!Settings.Cambiar("resets", si)) return false;
+            if (!si) foreach (var a in Apps) Terminadas.QuitarReinicio(a, false);
+            return true;
         }
 
-        // Pregunta si ya toca, en otro hilo. «listo» se llama desde ese hilo, y solo si hay datos nuevos.
-        public static void Consultar(Action<Dictionary<string, Reinicio>> listo)
+        // Pregunta si ya toca, en otro hilo. «listo» se llama con lo nuevo o, si faltan los datos y aún no toca, con lo último.
+        public static void Consultar(bool faltan, Action<Dictionary<string, Reinicio>> listo)
         {
-            if (!Activo || ocupado || DateTime.UtcNow < proxima) return;
+            if (!Activo || ocupado) return;
+            if (DateTime.UtcNow < proxima) { if (faltan && ultimos != null) listo(ultimos); return; }
             ocupado = true;
             var th = new Thread(() =>
             {
                 int espera = 900;
                 try
                 {
-                    string cuerpo = Pedir(ref espera);
-                    if (cuerpo != null) listo(Leer(cuerpo, ref espera));
+                    string etiqueta, cuerpo = Pedir(ref espera, out etiqueta);
+                    if (cuerpo != null) { ultimos = Leer(cuerpo, ref espera); etag = etiqueta; }
+                    if (cuerpo != null || faltan && ultimos != null) listo(ultimos);
                 }
-                catch (Exception ex) { etag = null; Log.Error("Consultar los reinicios extra", ex); }
-                // la web dice cada cuánto preguntar; nunca más de una vez por minuto
-                proxima = DateTime.UtcNow.AddSeconds(Math.Max(60, Math.Min(3600, espera)));
+                catch (Exception ex) { Log.Error("Consultar los reinicios extra", ex); }
+                // la web dice cada cuánto preguntar, hasta un día; nunca más de una vez por minuto
+                proxima = DateTime.UtcNow.AddSeconds(Math.Max(60, Math.Min(86400, espera)));
                 ocupado = false;
             });
             th.IsBackground = true;
@@ -69,8 +71,9 @@ namespace ValleTokens
         }
 
         // null si no ha cambiado nada desde la última vez
-        static string Pedir(ref int espera)
+        static string Pedir(ref int espera, out string etiqueta)
         {
+            etiqueta = null;
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
             var r = (HttpWebRequest)WebRequest.Create(Datos);
             r.UserAgent = Http.UserAgent; r.Accept = "application/json"; r.Timeout = r.ReadWriteTimeout = 20000;
@@ -82,7 +85,7 @@ namespace ValleTokens
                 using (var s = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                 {
                     string t = s.ReadToEnd();
-                    etag = resp.Headers[HttpResponseHeader.ETag];
+                    etiqueta = resp.Headers[HttpResponseHeader.ETag];
                     return t;
                 }
             }
@@ -112,11 +115,11 @@ namespace ValleTokens
             {
                 var a = J.Obj(d, app);
                 if (a == null) continue;
-                Dic sup = J.Obj(a, "estimate"), ult = J.Obj(a, "last");
+                Dic ult = J.Obj(a, "last");
                 var r = new Reinicio
                 {
                     App = app, Estado = J.Str(a, "status"), Proximo = J.Date(a, "next"), Enlace = SoloWeb(J.Str(a, "next_source")),
-                    Desde = J.Date(sup, "from"), Hasta = J.Date(sup, "to"), Ultimo = J.Date(ult, "at"),
+                    Ultimo = J.Date(ult, "at"),
                     Guardado = J.Str(ult, "type") == "banked", UltimoEnlace = SoloWeb(J.Str(ult, "source"))
                 };
                 DateTime dia;
@@ -133,7 +136,8 @@ namespace ValleTokens
             return Uri.TryCreate(s, UriKind.Absolute, out u) && u.Scheme == Uri.UriSchemeHttps ? u.AbsoluteUri : "";
         }
 
-        // Aviso fijo la primera vez que se ve un anuncio o un reinicio. Lo que ya había al activarlo no se avisa.
+        // Aviso fijo la primera vez que se ve un anuncio o un reinicio. Al activarlo, de los ya hechos no se avisa; de uno
+        // anunciado que está por llegar, sí. Si lo retiran, el aviso se quita.
         // Devuelve true si algún límite acaba de reiniciarse.
         public static bool Avisar(Dictionary<string, Reinicio> todo)
         {
@@ -141,7 +145,8 @@ namespace ValleTokens
             foreach (var r in todo.Values)
             {
                 string kHecho = "resets." + r.App + ".last", kAnuncio = "resets." + r.App + ".next";
-                string antes = Settings.Get(kHecho, null), ahora = r.Ultimo.HasValue ? r.Ultimo.Value.ToString(r.UltimoSinHora ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm") : "";
+                bool pasado = r.Ultimo.HasValue && r.Ultimo.Value <= DateTime.Now;       // con fecha futura todavía no ha pasado
+                string antes = Settings.Get(kHecho, null), ahora = pasado ? r.Ultimo.Value.ToString(r.UltimoSinHora ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm") : "";
                 string anuncio = r.Anunciado ? (r.Proximo.HasValue ? r.Proximo.Value.ToString("yyyy-MM-ddTHH:mm") : "sin hora") + " " + r.Enlace : "";
                 bool nuevo = antes != null && ahora != "" && Posterior(ahora, antes) && (DateTime.Now - r.Ultimo.Value).TotalHours < (r.UltimoSinHora ? 48 : 24);
                 if (ahora != "" && ahora != antes || antes == null) { Settings.Set(kHecho, ahora); cambia = true; }
@@ -149,12 +154,13 @@ namespace ValleTokens
                 {
                     hecho = true;
                     Terminadas.AvisarReinicio(r.App, r.Guardado ? r.Nombre + " te regala un reinicio" : r.Nombre + " ha reiniciado los límites",
-                        (r.Guardado ? "No se aplica solo. Si tu plan lo incluye, actívalo en los ajustes de uso antes de que caduque." : "Es un reinicio extra, para todos. Puede tardar unos minutos en llegarte.") + " " + Credito + ".", r.UltimoEnlace);
+                        (r.Guardado ? "No se aplica solo. Si tu plan lo incluye, actívalo en los ajustes de uso antes de que caduque." : "Es un reinicio extra, para todos. Puede tardar unos minutos en llegarte.") + " " + Credito + ".", r.UltimoEnlace, false);
                 }
+                if (!r.Anunciado && !r.Tarde) Terminadas.QuitarReinicio(r.App, true);
                 if (anuncio != Settings.Get(kAnuncio, ""))
                 {
                     Settings.Set(kAnuncio, anuncio); cambia = true;
-                    if (anuncio != "" && !nuevo) Terminadas.AvisarReinicio(r.App, r.Nombre + " va a reiniciar los límites", (r.Proximo.HasValue ? "Lo han anunciado para " + Look.Before(r.Proximo.Value) + "." : "Lo han anunciado, pero no han dicho la hora.") + " " + Credito + ".", r.Enlace);
+                    if (anuncio != "" && !nuevo) Terminadas.AvisarReinicio(r.App, r.Nombre + " va a reiniciar los límites", (r.Proximo.HasValue ? "Lo han anunciado para " + Look.Before(r.Proximo.Value) + "." : "Lo han anunciado, pero no han dicho la hora.") + " " + Credito + ".", r.Enlace, true);
                 }
             }
             if (cambia) Settings.Save();

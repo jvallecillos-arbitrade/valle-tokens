@@ -42,7 +42,11 @@ namespace ValleTokens
 
             if (a.Contains("/uninstall"))
             {
-                Installer.Uninstall();
+                if (!Installer.Uninstall())
+                {
+                    if (File.Exists(Installer.InstalledExe)) Process.Start(Installer.InstalledExe);
+                    return 1;
+                }
                 MessageBox.Show("ValleTokens se ha desinstalado.", "ValleTokens", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 0;
             }

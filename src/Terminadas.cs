@@ -19,17 +19,18 @@ namespace ValleTokens
     {
         public string App, Sesion, Titulo, Texto, Transcripcion, Archivo;
         public string Web = "";         // el anuncio, si no es una sesión sino un reinicio extra de los límites
-        public bool Reinicio;
+        public bool Reinicio, Anuncio;  // Anuncio: el reinicio está por llegar
         public bool Escritorio, Fallo;
         public long Ventana;            // la de la terminal o el editor, si no es la aplicación de escritorio
         public DateTime Cuando;         // UTC
         public string Nombre { get { return App == "codex" ? "Codex" : "Claude"; } }
-        public string Clave { get { return Archivo + Cuando.Ticks; } }
+        public string Clave { get { return Archivo + Cuando.Ticks + "/" + Ventana; } }
     }
 
     static class Terminadas
     {
         public const string Orden = "/terminada", OrdenVentana = "/terminadas";
+        const string DePrueba = "prueba";      // la de «Probar los avisos»: sale aunque estén apagados
         const string UnaSola = @"Local\ValleTokens.Terminadas";
         static readonly string Carpeta = Path.Combine(Permisos.Carpeta, "terminadas");
 
@@ -42,7 +43,7 @@ namespace ValleTokens
             var d = J.Parse(crudo);
             string suceso = Json.Texto(d, "hook_event_name");
             if (d == null || suceso != "Stop" && suceso != "StopFailure" || Permisos.EnPausa("terminadas")) return 0;
-            if (Json.Texto(d, "agent_id") != "") return 0;
+            if (Json.Texto(d, "agent_id") != "" || !HayIcono) return 0;
 
             var f = new Fin
             {
@@ -73,6 +74,18 @@ namespace ValleTokens
             return 0;
         }
 
+        // Sin el icono en marcha nadie lo enseñaría ni lo borraría luego: no se guarda nada
+        static bool HayIcono
+        {
+            get
+            {
+                Mutex m;
+                try { if (!Mutex.TryOpenExisting(Program.MutexName, out m)) return false; m.Dispose(); }
+                catch (UnauthorizedAccessException) { }     // está, aunque no se deje abrir
+                return true;
+            }
+        }
+
         // Claude para también mientras espera a sus agentes; al acabar ellos sigue solo, y entonces ya avisará.
         static bool SigueTrabajando(Dic d)
         {
@@ -88,7 +101,7 @@ namespace ValleTokens
             {
                 { "app", f.App }, { "sesion", f.Sesion }, { "titulo", f.Titulo }, { "texto", f.Texto }, { "transcripcion", f.Transcripcion },
                 { "escritorio", f.Escritorio }, { "fallo", f.Fallo }, { "ventana", f.Ventana.ToString() }, { "cuando", f.Cuando.ToString("o") },
-                { "reinicio", f.Reinicio }, { "web", f.Web }
+                { "reinicio", f.Reinicio }, { "anuncio", f.Anuncio }, { "web", f.Web }
             });
             File.WriteAllText(ruta + ".nuevo", texto, new UTF8Encoding(false));
             if (File.Exists(ruta)) File.Replace(ruta + ".nuevo", ruta, null); else File.Move(ruta + ".nuevo", ruta);
@@ -191,7 +204,7 @@ namespace ValleTokens
                 Fin f = Leer(ruta);
                 if (f == null) continue;
                 bool vieja = (DateTime.UtcNow - f.Cuando).TotalHours > 12;
-                string porque = vieja ? "caducada" : f.Reinicio ? "" : Permisos.EnPausa("terminadas") ? "en pausa" :
+                string porque = vieja ? "caducada" : f.Reinicio || f.Sesion == DePrueba ? "" : Permisos.EnPausa("terminadas") ? "en pausa" :
                     EnSuPunto(f) && LaEstaViendo(f) ? "vista" : Retomada(f) ? "retomada" : "";
                 if (porque == "") { l.Add(f); continue; }
                 Quitar(f);
@@ -205,12 +218,13 @@ namespace ValleTokens
             try
             {
                 var d = J.Parse(File.ReadAllText(ruta));
+                long ventana = long.Parse(Json.Texto(d, "ventana"));
                 return new Fin
                 {
                     App = Json.Texto(d, "app"), Sesion = Json.Texto(d, "sesion"), Titulo = Json.Texto(d, "titulo"), Texto = Json.Texto(d, "texto"),
                     Transcripcion = Json.Texto(d, "transcripcion"), Escritorio = J.Bool(d, "escritorio"), Fallo = J.Bool(d, "fallo"),
-                    Reinicio = J.Bool(d, "reinicio"), Web = Reinicios.SoloWeb(Json.Texto(d, "web")),
-                    Ventana = long.Parse(Json.Texto(d, "ventana")), Archivo = ruta,
+                    Reinicio = J.Bool(d, "reinicio"), Anuncio = J.Bool(d, "anuncio"), Web = Reinicios.SoloWeb(Json.Texto(d, "web")),
+                    Ventana = Win.Existe(new IntPtr(ventana)) ? ventana : 0, Archivo = ruta,
                     Cuando = DateTime.Parse(Json.Texto(d, "cuando"), null, System.Globalization.DateTimeStyles.RoundtripKind)
                 };
             }
@@ -229,8 +243,8 @@ namespace ValleTokens
             if (!f.Escritorio) return f.Ventana != 0 && Win.Delante().ToInt64() == f.Ventana;
             string titulo, programa;
             Win.Delante(out titulo, out programa);
-            // La aplicación de Claude pone en su ventana el título de la sesión que enseña
-            if (f.App == "claude") return programa.EndsWith(@"\claude.exe", StringComparison.OrdinalIgnoreCase) && f.Titulo != "" && titulo.StartsWith(f.Titulo + " ", StringComparison.Ordinal);
+            // La aplicación de Claude pone en su ventana el título de la sesión que enseña: «Ventas - Claude»
+            if (f.App == "claude") return programa.EndsWith(@"\claude.exe", StringComparison.OrdinalIgnoreCase) && f.Titulo != "" && Regex.IsMatch(titulo, "^" + Regex.Escape(f.Titulo) + " [-–—] Claude$");
             return programa.IndexOf(@"\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) >= 0 && VistaEnCodex(f.Sesion);
         }
 
@@ -243,14 +257,14 @@ namespace ValleTokens
                 string ruta = Path.Combine(CodexSource.Dir, ".codex-global-state.sqlite");
                 if (File.Exists(ruta))
                 {
-                    bool abierta = false, sinLeer = false;
+                    bool abierta = false, hay = false, sinLeer = false;
                     bool bien = Sqlite.Consultar(ruta, "SELECT key, value FROM settings WHERE key IN ('desktop-last-route-v1','electron-thread-read-state-v1')", f =>
                     {
                         string valor = f.Texto(1);
-                        if (f.Texto(0) == "electron-thread-read-state-v1") sinLeer |= valor.Contains(sesion);
+                        if (f.Texto(0) == "electron-thread-read-state-v1") { hay = true; sinLeer |= valor.Contains(sesion); }
                         else abierta |= Regex.IsMatch(valor, "(^|\"route\":)\"[^\"]*" + Regex.Escape(sesion));
                     });
-                    return bien && abierta && !sinLeer;
+                    return bien && abierta && hay && !sinLeer;
                 }
                 // Las versiones de antes de diciembre de 2026 lo guardaban en un JSON, sin la conversación abierta
                 using (var f = Abrir(Path.Combine(CodexSource.Dir, ".codex-global-state.json"))) using (var r = new StreamReader(f, Encoding.UTF8))
@@ -317,19 +331,33 @@ namespace ValleTokens
         }
 
         // Los reinicios extra usan la misma ventana. Uno por aplicación: el nuevo sustituye al anterior.
-        public static void AvisarReinicio(string app, string titulo, string texto, string web)
+        public static void AvisarReinicio(string app, string titulo, string texto, string web, bool anuncio)
         {
-            Guardar(new Fin { App = app, Sesion = "reinicio", Titulo = titulo, Texto = texto, Transcripcion = "", Cuando = DateTime.UtcNow, Reinicio = true, Web = web ?? "" });
+            Guardar(new Fin { App = app, Sesion = "reinicio", Titulo = titulo, Texto = texto, Transcripcion = "", Cuando = DateTime.UtcNow, Reinicio = true, Anuncio = anuncio, Web = web ?? "" });
         }
 
-        public static void QuitarReinicio(string app)
+        public static void QuitarReinicio(string app, bool soloAnuncio)
         {
-            try { if (Directory.Exists(Carpeta)) File.Delete(Path.Combine(Carpeta, app + "-reinicio.json")); } catch (Exception) { }
+            try
+            {
+                string ruta = Path.Combine(Carpeta, app + "-reinicio.json");
+                if (!File.Exists(ruta)) return;
+                var f = Leer(ruta);
+                if (f != null && (!soloAnuncio || f.Anuncio)) File.Delete(ruta);
+            }
+            catch (Exception) { }
+        }
+
+        // Al salir del icono o desinstalar: no queda ningún título ni respuesta guardados
+        public static void Vaciar()
+        {
+            try { if (Directory.Exists(Carpeta)) foreach (var f in Directory.GetFiles(Carpeta)) File.Delete(f); }
+            catch (Exception ex) { Log.Error("Quitar los avisos guardados", ex); }
         }
 
         public static void Probar()
         {
-            Guardar(new Fin { App = "claude", Sesion = "prueba", Titulo = "Sesión de prueba", Texto = "Aquí verás cómo empieza su respuesta o lo que te pregunta.", Transcripcion = "", Cuando = DateTime.UtcNow });
+            Guardar(new Fin { App = "claude", Sesion = DePrueba, Titulo = "Sesión de prueba", Texto = "Aquí verás cómo empieza su respuesta o lo que te pregunta.", Transcripcion = "", Cuando = DateTime.UtcNow });
         }
     }
 
@@ -401,9 +429,9 @@ namespace ValleTokens
         void Ir(Fin f)
         {
             if (!Quieta) return;
-            if (f.Web != "") Win.Lanzar(new ProcessStartInfo(f.Web));
-            else if (f.Escritorio) Win.Abrir(Peticion.EnlaceA(f.App, f.Sesion), f.App == "codex" ? Peticion.AumidCodex : Peticion.AumidClaude);
-            else if (f.Ventana != 0 && Win.Existe(new IntPtr(f.Ventana))) Win.TraerDelante(new IntPtr(f.Ventana));
+            bool va = f.Web != "" ? Win.Abrir(f.Web, null) : f.Escritorio ? Win.Abrir(Peticion.EnlaceA(f.App, f.Sesion), f.App == "codex" ? Peticion.AumidCodex : Peticion.AumidClaude)
+                : f.Ventana != 0 && Win.TraerDelante(new IntPtr(f.Ventana));
+            if (!va) return;        // no se ha podido abrir: el aviso se queda
             Olvidar(new List<Fin> { f });
         }
 

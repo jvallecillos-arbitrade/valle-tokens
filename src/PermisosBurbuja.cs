@@ -53,7 +53,8 @@ namespace ValleTokens
             var raiz = new StackPanel();
             raiz.Children.Add(Cabecera());
             medio = new StackPanel();
-            var g = new Grupo(FilaSesion(), p.Aviso == "" ? null : Lista.Fila(Lista.Texto(p.Aviso, Lista.Letra_, "Mal", FontWeights.SemiBold)), p.Detalle.Trim() == "" ? null : Bloque(), FilaRecordar());
+            var g = new Grupo(FilaSesion(), p.Aviso == "" ? null : Lista.Fila(Lista.Texto(p.Aviso, Lista.Letra_, "Mal", FontWeights.SemiBold)),
+                p.Nota == "" ? null : Lista.Fila(Lista.Normal(p.Nota)), p.Detalle.Trim() == "" ? null : Bloque(), FilaRecordar());
             if (!g.Vacio) medio.Children.Add(g);
             if (p.Pregunta != null) Opciones(medio);
             marco.Content = medio;
@@ -158,6 +159,7 @@ namespace ValleTokens
             Colorear(t, p.Detalle.TrimEnd());
             detalle = new ScrollViewer { MaxHeight = Tope, Content = new Border { Padding = new Thickness(12, 9, 12, 10), Child = t } };
             AutomationProperties.SetName(detalle, "Detalle");
+            detalle.ToolTip = p.Herramienta;
             var sigue = new Sigue(detalle, x => { int n = Math.Max(1, (int)Math.Round((x - 10) / t.LineHeight)); return n == 1 ? "Falta 1 línea" : "Faltan " + n.ToString("N0") + " líneas"; }, () =>
             {
                 // La primera vez crece todo lo que deje la pantalla; después, baja

@@ -51,6 +51,7 @@ namespace ValleTokens
         {
             var left = t - DateTime.Now;
             int days = (int)(t.Date - DateTime.Now.Date).TotalDays;
+            if (left.TotalMinutes < -2) return "pendiente";     // ya tocaba y no se ha podido volver a preguntar
             if (left.TotalMinutes < 1) return "ahora";
             if (days <= 0 || left.TotalHours < 12) return t.ToString("H:mm", Es);
             return days == 1 ? "mañana" : days < 7 ? Days[(int)t.DayOfWeek] : t.Day + " " + Months[t.Month - 1];
@@ -60,6 +61,7 @@ namespace ValleTokens
         public static string ResetText(DateTime t)
         {
             var left = t - DateTime.Now;
+            if (left.TotalMinutes < -2) return "Se reiniciaba " + Day(t) + ", " + t.ToString("H:mm", Es) + ". Falta confirmarlo";
             if (left.TotalMinutes < 1) return "Se reinicia ahora";
             string rel = "";
             if (left.TotalHours < 24)

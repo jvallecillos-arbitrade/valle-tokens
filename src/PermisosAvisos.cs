@@ -20,7 +20,7 @@ namespace ValleTokens
         {
             var h = new Thread(() =>
             {
-                long ultimo = Notificaciones.Ultima();
+                long ultimo = -1;       // -1: apagado, no se lee ninguna
                 var pendientes = new List<Aviso>();
                 while (true)
                 {
@@ -28,12 +28,15 @@ namespace ValleTokens
                     try
                     {
                         Terminadas.Repasar();
+                        if (!Conexion.Mirar("permisos").Puesto) { ultimo = -1; pendientes.Clear(); continue; }
+                        if (ultimo < 0) ultimo = Notificaciones.Ultima();       // desde ahora: lo de antes no interesa
+                        if (ultimo < 0) continue;
                         pendientes.AddRange(Notificaciones.Nuevas(ref ultimo));
                         // dos segundos de margen: si el mismo permiso ya tiene su burbuja con botones, el aviso sobra
                         foreach (var a in pendientes.Where(x => (DateTime.UtcNow - x.Llegada).TotalSeconds > 2).ToArray())
                         {
                             pendientes.Remove(a);
-                            if (!Conexion.ConPermisos || Registro.HuboBurbuja(a.Sesion, a.Llegada)) continue;
+                            if (Registro.HuboBurbuja(a.App, a.Sesion, a.Llegada)) continue;
                             Process.Start(Conexion.Exe, string.Join(" ", Permisos.OrdenAviso, a.App, a.Orden, B64(a.Titulo), B64(a.Texto), B64(a.Sesion)));
                         }
                     }
@@ -54,12 +57,12 @@ namespace ValleTokens
             var p = new Peticion
             {
                 App = a[1], Titulo = (a[1] == "codex" ? "Codex" : "Claude") + " espera tu respuesta",
-                Descripcion = Traductor.Visible((DeB64(a[3]) + "\n" + DeB64(a[4])).Trim()),
+                Descripcion = Traductor.Visible(Traductor.Recorte(string.Join("\n", (DeB64(a[3]) + "\n" + DeB64(a[4])).Split('\n').Select(x => x.Trim()).Where(x => x != "").Take(5)), 320)),
                 TextoSi = "Abrir " + (a[1] == "codex" ? "Codex" : "Claude"), TextoNo = null,
                 Enlace = a.Length > 5 ? Peticion.EnlaceA(a[1], DeB64(a[5])) : null
             };
             // Cuando la aplicación retira su propio aviso es que ya está contestado.
-            p.SigueViva = () => { ausencias = Notificaciones.Existe(orden) ? 0 : ausencias + 1; return ausencias < 2; };
+            p.SigueViva = () => { if (Permisos.EnPausa("permisos")) return false; ausencias = Notificaciones.Existe(orden) ? 0 : ausencias + 1; return ausencias < 2; };
             Registro.Anotar(p.App, "", "aviso", "");
             if (Burbuja.Mostrar(p).Decision == Decision.Si) p.Abrir();
             return 0;
@@ -74,7 +77,7 @@ namespace ValleTokens
 
         public static long Ultima()
         {
-            long m = 0;
+            long m = -1;        // -1: no se ha podido leer
             Sqlite.Consultar(Ruta, "SELECT COALESCE(MAX(\"Order\"),0) FROM Notification", f => m = f.Entero(0));
             return m;
         }

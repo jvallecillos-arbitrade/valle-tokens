@@ -5,6 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -87,8 +88,10 @@ namespace ValleTokens
             SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == PowerModes.Resume) Hilo.BeginInvoke(new Action(RefreshNow)); };
 
             RefreshNow();
-            CheckResets();
+            CheckResets(true);
             Avisos.Vigilar();
+            // Las burbujas se pudieron activar desde la copia descargada, antes de instalar
+            if (Installer.RunningInstalled && Conexion.PonerAlDia()) FaltaConfiar();
 
             if (mode == "novedades")
                 Balloon("Actualizado a la " + Log.Version, Changelog.All[0].Title + ". Pulsa el icono para ver tu uso.", false);
@@ -139,7 +142,7 @@ namespace ValleTokens
             var m = new ContextMenu();
             m.MenuItems.Add(new MenuItem("Abrir", (s, e) => ShowPopup(Pagina.Uso)) { DefaultItem = true });
             m.MenuItems.Add("Más", (s, e) => ShowPopup(Pagina.Mas));
-            m.MenuItems.Add("Salir", (s, e) => Quit());
+            m.MenuItems.Add("Salir", (s, e) => { Terminadas.Vaciar(); Quit(); });
             return m;
         }
 
@@ -149,26 +152,27 @@ namespace ValleTokens
             System.Diagnostics.Process.Start(Conexion.Exe, Permisos.OrdenProbar);
         }
 
-        public void ToggleResets(bool on)
+        public bool ToggleResets(bool on)
         {
-            Reinicios.Activar(on);
+            if (!Reinicios.Activar(on)) return false;
             Model.Resets = null;
-            CheckResets();
+            CheckResets(true);
+            return true;
         }
 
-        public void ToggleBubbles(bool permissions, bool finished)
+        public void ToggleBubbles(string que, bool si)
         {
-            try
-            {
-                if (Conexion.Poner(permissions, finished))
-                    Balloon("Falta un paso en Codex", "En sus ajustes, abre Hooks y pulsa Confiar en los de ValleTokens. Hasta entonces, Codex sigue como siempre.", false);
-            }
+            try { if (Conexion.Poner(que, si)) FaltaConfiar(); }
             catch (Exception ex)
             {
                 Log.Error("Activar o desactivar las burbujas", ex);
                 Balloon("No se han podido cambiar los ajustes", ex.Message, false);
             }
         }
+
+        void FaltaConfiar() { Balloon("Falta un paso en Codex", "En sus ajustes, abre Hooks y pulsa Confiar en los de ValleTokens. Hasta entonces, Codex sigue como siempre.", false, "codex"); }
+
+        public void NoGuardado() { Balloon("No se ha podido guardar el cambio", "Se queda como estaba. Vuelve a intentarlo.", false); }
 
         void Toggle()
         {
@@ -199,15 +203,22 @@ namespace ValleTokens
                 }
                 catch { }
             }
-            if (due) RefreshNow();
+            if (due || SeHaReiniciado()) RefreshNow();
             else popup.Redraw(); // las horas cambian solas
-            if (Updater.Due) CheckUpdates(false);
-            CheckResets();
+            if (Updater.Due) CheckUpdates();
+            CheckResets(false);
         }
 
-        void CheckResets()
+        // Algún límite se ha reiniciado desde la última consulta: lo que se enseña ya no vale
+        bool SeHaReiniciado()
         {
-            Reinicios.Consultar(todo =>
+            return new[] { Model.Claude, Model.Codex }.Where(x => x != null).SelectMany(x => x.Limits)
+                .Any(l => l.Resets.HasValue && l.Resets.Value.AddSeconds(20) < DateTime.Now && l.Resets.Value.AddSeconds(20) > lastRun);
+        }
+
+        void CheckResets(bool faltan)
+        {
+            Reinicios.Consultar(faltan, todo =>
             {
                 try
                 {
@@ -280,11 +291,11 @@ namespace ValleTokens
         {
             if (!Settings.GetBool("alerts", true)) return;
             var sent = new List<string>(Settings.Get("alerts.sent", "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries));
-            string title = null, text = null;
-            double worst = 0;
+            bool hay = false;
             foreach (var st in new[] { Model.Claude, Model.Codex })
             {
                 if (st == null || st.Source != "api") continue;
+                var poco = new List<Limit>();
                 foreach (var l in st.Limits)
                 {
                     int th = Look.LevelOf(l.Percent);
@@ -292,25 +303,30 @@ namespace ValleTokens
                     string key = st.Name + "/" + l.Short + "/" + (l.Resets.HasValue ? l.Resets.Value.ToString("yyyyMMddHH") : "") + "/" + th;
                     if (sent.Contains(key)) continue;
                     sent.Add(key);
-                    if (l.Percent > worst)
-                    {
-                        worst = l.Percent;
-                        title = st.Name + ": te queda el " + Look.Pct(Math.Max(0, 100 - l.Percent)) + " de " + (l.Label == "Semana" ? "la semana" : l.Label.Substring(0, 1).ToLowerInvariant() + l.Label.Substring(1));
-                        text = l.Resets.HasValue ? Look.ResetText(l.Resets.Value) + "." : "Pulsa para ver el detalle.";
-                    }
+                    poco.Add(l);
                 }
+                if (poco.Count == 0) continue;
+                hay = true;
+                // Uno por programa, desde su icono y con todos los límites a los que les queda poco
+                if (poco.Count == 1)
+                    Balloon(st.Name + ": te queda el " + Look.Pct(Look.Left(poco[0].Percent)) + " de " + DeQue(poco[0]), poco[0].Resets.HasValue ? Look.ResetText(poco[0].Resets.Value) + "." : "Pulsa para ver el detalle.", false, st.Name.ToLowerInvariant());
+                else
+                    Balloon(st.Name + ": te queda poco", string.Join("\n", poco.Select(l => J.Cap(Regex.Replace(DeQue(l), "^la ", "")) + ": " + Look.Pct(Look.Left(l.Percent)))), false, st.Name.ToLowerInvariant());
             }
-            if (title == null) return;
+            if (!hay) return;
             if (sent.Count > 40) sent = sent.Skip(sent.Count - 40).ToList();
             Settings.Set("alerts.sent", string.Join("|", sent));
             Settings.Save();
-            Balloon(title, text, false);
         }
 
-        void Balloon(string title, string text, bool update)
+        static string DeQue(Limit l) { return l.Short == "5h" ? "la sesión" : l.Short == "sem" ? "la semana" : l.Label; }
+
+        // app: de qué icono sale; si da igual, del primero que esté a la vista
+        void Balloon(string title, string text, bool update, string app = null)
         {
             balloonIsUpdate = update;
-            (claude.Bandeja.Visible ? claude : codex).Bandeja.ShowBalloonTip(10000, title, text, ToolTipIcon.None);
+            var de = app == "codex" ? codex : claude;
+            (de.Bandeja.Visible ? de : de == codex ? claude : codex).Bandeja.ShowBalloonTip(10000, title, text, ToolTipIcon.None);
         }
 
         void OnBalloonClick()
@@ -321,20 +337,16 @@ namespace ValleTokens
 
         // ---------------------------------------------------------- actualizaciones
 
-        public void CheckUpdates(bool manual)
+        // La búsqueda a mano está en «Novedades»
+        void CheckUpdates()
         {
-            if (!manual && !Updater.Auto) return;
             Settings.Set("update.lastCheck", DateTime.UtcNow.Ticks.ToString());
             Settings.Save();
             Updater.CheckAsync(Hilo, (info, err) =>
             {
-                if (info != null)
-                {
-                    pendingUpdate = info;
-                    Balloon("ValleTokens " + info.Version + " disponible", "Pulsa aquí para actualizar.", true);
-                }
-                else if (manual)
-                    Balloon(err != null ? "No se pudo buscar actualizaciones" : "ValleTokens está al día", err != null ? err.Message : "Tienes la última versión (" + Log.Version + ").", false);
+                if (info == null || info.Version == Settings.Get("update.skip", "")) return;
+                pendingUpdate = info;
+                Balloon("ValleTokens " + info.Version + " disponible", "Pulsa aquí para actualizar.", true);
             });
         }
 

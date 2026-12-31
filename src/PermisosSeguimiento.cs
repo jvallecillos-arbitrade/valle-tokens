@@ -17,13 +17,17 @@ namespace ValleTokens
         class Lectura { public string Ruta; public long Pos, Corte; }
         readonly List<Lectura> lecturas = new List<Lectura>();
         readonly HashSet<string> cerradas = new HashSet<string>();
-        readonly string herramienta, entrada;
-        string exacta, parecida;            // el identificador de la petición; el hook no lo dice
+        readonly string herramienta;
+        readonly Dic entrada;
+        // El hook no dice qué llamada es la suya: puede ser cualquiera con los mismos datos. Si hay varias, hasta que se
+        // contesten todas; si no hay ninguna, la burbuja se queda.
+        readonly HashSet<string> exactas = new HashSet<string>(), parecidas = new HashSet<string>();
+        bool contestada;
 
         public Seguimiento(Dic d)
         {
             herramienta = Json.Texto(d, "tool_name");
-            entrada = Llano(Json.Ver(d, "tool_input"));
+            entrada = J.Obj(d, "tool_input") ?? new Dic();
             string ruta = Json.Texto(d, "transcript_path"), agente = Json.Texto(d, "agent_id");
             if (ruta == "") return;
             Seguir(ruta);
@@ -40,8 +44,7 @@ namespace ValleTokens
         {
             try { foreach (var l in lecturas) Leer(l); }
             catch (Exception) { return false; }     // si no se puede leer, la burbuja se queda
-            string mia = exacta ?? parecida;
-            return mia != null && cerradas.Contains(mia);
+            return contestada;
         }
 
         void Leer(Lectura l)
@@ -60,6 +63,8 @@ namespace ValleTokens
                     if (b[i] != 10) continue;       // solo líneas acabadas
                     Linea(Encoding.UTF8.GetString(b, desde, i - desde), l.Pos + desde >= l.Corte);
                     desde = i + 1;
+                    var mias = exactas.Count > 0 ? exactas : parecidas;
+                    contestada |= mias.Count > 0 && mias.All(cerradas.Contains);
                 }
                 l.Pos += desde;
             }
@@ -78,7 +83,9 @@ namespace ValleTokens
                 if (tipo == "tool_result") Cerrar(Json.Texto(x, "tool_use_id"), nueva);
                 else if (tipo == "tool_use" && Json.Texto(x, "name") == herramienta)
                 {
-                    if (Llano(Json.Ver(x, "input")) == entrada) exacta = Json.Texto(x, "id"); else parecida = Json.Texto(x, "id");
+                    var suya = J.Obj(x, "input");
+                    if (Json.Llano(suya) == Json.Llano(entrada)) exactas.Add(Json.Texto(x, "id"));
+                    else if (Parecida(suya)) parecidas.Add(Json.Texto(x, "id"));
                 }
             }
         }
@@ -87,18 +94,23 @@ namespace ValleTokens
         void Cerrar(string id, bool nueva)
         {
             if (nueva) { cerradas.Add(id); return; }
-            if (exacta == id) exacta = null;
-            if (parecida == id) parecida = null;
+            exactas.Remove(id); parecidas.Remove(id);
         }
 
-        // Sin depender del orden de los campos
-        static string Llano(object o)
+        // Claude puede añadir algún dato vacío al preguntar o completar una ruta. En lo demás tienen que ser iguales.
+        bool Parecida(Dic suya)
         {
-            var d = o as Dic;
-            if (d != null) return "{" + string.Join(",", d.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + ":" + Llano(p.Value))) + "}";
-            var l = o as IEnumerable;
-            if (l != null && !(o is string)) return "[" + string.Join(",", l.Cast<object>().Select(Llano)) + "]";
-            return J.Serialize(new Dic { { "v", o } });
+            if (herramienta == "ExitPlanMode" || herramienta == "AskUserQuestion") return true;     // solo puede haber una a la vez
+            if (suya == null) return false;
+            var comunes = suya.Keys.Where(entrada.ContainsKey).ToList();
+            return comunes.Count > 0 && suya.Concat(entrada).All(p => comunes.Contains(p.Key) || Vacio(p.Value)) && comunes.All(k => Json.Llano(suya[k]) == Json.Llano(entrada[k]) || k.EndsWith("_path") && MismaRuta(suya[k] as string, entrada[k] as string));
+        }
+        static bool Vacio(object v) { return v == null || v is bool && !(bool)v || v is IEnumerable && !((IEnumerable)v).Cast<object>().Any(); }
+        static bool MismaRuta(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            a = a.Replace('\\', '/'); b = b.Replace('\\', '/');
+            return a.EndsWith("/" + b, StringComparison.OrdinalIgnoreCase) || b.EndsWith("/" + a, StringComparison.OrdinalIgnoreCase) || a.Equals(b, StringComparison.OrdinalIgnoreCase);
         }
     }
 }

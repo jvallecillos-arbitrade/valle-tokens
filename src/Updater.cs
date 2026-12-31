@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Threading;
-using System.Web.Script.Serialization;
 
 namespace ValleTokens
 {
@@ -60,7 +59,7 @@ namespace ValleTokens
 
         internal static Info Parse(string json)
         {
-            var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+            var d = J.Parse(json) ?? new Dictionary<string, object>();
             var info = new Info
             {
                 Version = J.Str(d, "tag_name").TrimStart('v', 'V'),
@@ -127,10 +126,31 @@ namespace ValleTokens
             string got = v.FileMajorPart + "." + v.FileMinorPart + "." + v.FileBuildPart;
             if (v.ProductName != Installer.AppName || got != info.Version)
                 throw new InvalidDataException("El archivo descargado no es ValleTokens " + info.Version + " (es «" + v.ProductName + " " + got + "»).");
+            // Claude y Codex llaman a este programa con dos órdenes. Una versión que no las conozca los dejaría esperando.
+            var dentro = File.ReadAllBytes(part);
+            if (!Lleva(dentro, Permisos.Orden) || !Lleva(dentro, Terminadas.Orden))
+            {
+                Settings.Set("update.skip", info.Version);
+                Settings.Save();
+                throw new InvalidDataException("La " + info.Version + " no trae los permisos ni los avisos de sesión. Se queda la " + Log.Version + ".");
+            }
             if (File.Exists(file)) File.Delete(file);
             File.Move(part, file);
             Log.Info("Descargada la " + info.Version + " en " + file + ".");
             return file;
+        }
+
+        // Los textos de un programa de .NET van dentro en UTF-16
+        internal static bool Lleva(byte[] exe, string texto)
+        {
+            var t = System.Text.Encoding.Unicode.GetBytes(texto);
+            for (int i = Array.IndexOf(exe, t[0]); i >= 0 && i <= exe.Length - t.Length; i = Array.IndexOf(exe, t[0], i + 1))
+            {
+                int n = 1;
+                while (n < t.Length && exe[i + n] == t[n]) n++;
+                if (n == t.Length) return true;
+            }
+            return false;
         }
 
         public static void RunInstaller(string exe)

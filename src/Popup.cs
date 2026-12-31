@@ -65,6 +65,9 @@ namespace ValleTokens
             };
         }
 
+        // Alt+F4 la esconde, como Esc: la misma ventana sirve mientras dure el icono
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e) { e.Cancel = true; HideNow(); }
+
         public void HideNow()
         {
             if (!IsVisible) return;
@@ -125,8 +128,8 @@ namespace ValleTokens
         {
             tarjeta.UpdateLayout();
             double s = (double)ancho / Lista.Ancho;
-            int alto = (int)(tarjeta.ActualHeight * s) + m;
-            var b = Win.Burbujas().Select(z => Win.Rect(z.H)).Where(z => z.Right - borde > x && z.Left + borde < x + ancho && z.Top < wa.Bottom && z.Bottom - borde > wa.Bottom - alto).ToList();
+            int alto = (int)(tarjeta.ActualHeight * s) + m, desde = tarjeta.VerticalAlignment == VerticalAlignment.Top ? wa.Top : wa.Bottom - alto;
+            var b = Win.Burbujas().Select(z => Win.Rect(z.H)).Where(z => z.Right - borde > x && z.Left + borde < x + ancho && z.Top < desde + alto && z.Bottom - borde > desde).ToList();
             return b.Count == 0 ? x : Math.Max(wa.Left + m, Math.Min(x, b.Min(z => z.Left) + borde - ancho - m));
         }
 
@@ -179,9 +182,11 @@ namespace ValleTokens
         string Firma()
         {
             if (pagina == Pagina.Novedades) return buscar;
-            if (pagina == Pagina.Mas) return string.Join("|", Conexion.ConPermisos, Conexion.ConTerminadas, Reinicios.Activo, Installer.Autostart, model.Tokens == null ? "" : model.Tokens.Today + " " + model.Tokens.Week);
+            if (pagina == Pagina.Mas) return string.Join("|", De(Conexion.DePermisos), De(Conexion.DeTerminadas), Settings.GetBool("alerts", true), Tema.Oscuro, Reinicios.Activo, Installer.Autostart, model.Tokens == null ? "" : model.Tokens.Today + " " + model.Tokens.Week);
             return string.Join("|", Servicios().Select(s => s.Error + s.ActionLabel + Edad(s) + string.Join(",", s.Limits.Select(l => l.Label + Math.Round(l.Percent) + Cuando(l))) + Extra(s)));
         }
+
+        static string De(string que) { var e = Conexion.Mirar(que); return e.Puesto + e.Nota; }
 
         UIElement Vuelta(string titulo, Pagina a)
         {
@@ -201,10 +206,10 @@ namespace ValleTokens
 
         static string Cuando(Limit l) { return l.Resets.HasValue ? Look.ResetShort(l.Resets.Value) : ""; }
 
-        // Los datos son de ahora: solo se dice de cuándo son si llevan un rato sin poder actualizarse
+        // Los datos son de ahora: solo se dice de cuándo son si no se han podido actualizar
         static string Edad(ServiceState s)
         {
-            if (s.Limits.Count == 0 || (DateTime.Now - s.Updated).TotalMinutes < Math.Max(10, 2 * Settings.GetInt("refresh.minutes", 5) + 1)) return "";
+            if (s.Limits.Count == 0 || s.Error == null && (DateTime.Now - s.Updated).TotalMinutes < Math.Max(10, 2 * Settings.GetInt("refresh.minutes", 5) + 1)) return "";
             return Look.DataAge(s.Updated);
         }
 
@@ -270,10 +275,9 @@ namespace ValleTokens
         {
             yield return Lista.Rotulo("Avisarme", null, true);
             yield return new Grupo(
-                Lista.Interruptor("Permisos", null, Conexion.ConPermisos, si => { app.ToggleBubbles(si, Conexion.ConTerminadas); Repintar(); }),
-                Lista.Interruptor("Sesiones terminadas", null, Conexion.ConTerminadas, si => { app.ToggleBubbles(Conexion.ConPermisos, si); Repintar(); }),
-                Lista.Interruptor("Queda poco", null, Settings.GetBool("alerts", true), si => { Settings.SetBool("alerts", si); Settings.Save(); }),
-                Lista.Interruptor("Reinicios extra", null, Reinicios.Activo, si => { app.ToggleResets(si); Repintar(); }));
+                Burbujas("Permisos", Conexion.DePermisos), Burbujas("Sesiones terminadas", Conexion.DeTerminadas),
+                Ajuste("Queda poco", Settings.GetBool("alerts", true), si => Settings.Cambiar("alerts", si)),
+                Ajuste("Reinicios extra", Reinicios.Activo, si => app.ToggleResets(si)));
             if (model.Tokens != null && model.Tokens.Any)
             {
                 yield return Lista.Rotulo("Tokens de Claude Code", null, false);
@@ -281,14 +285,31 @@ namespace ValleTokens
             }
             yield return Lista.Rotulo("ValleTokens", null, false);
             yield return new Grupo(
-                Lista.Interruptor("Modo oscuro", null, Tema.Oscuro, si => { Tema.Oscuro = si; Repintar(); }),
-                Installer.IsInstalled ? Lista.Interruptor("Arrancar con Windows", null, Installer.Autostart, si => { Installer.SetAutostart(si); Settings.SetBool("autostart", si); Settings.Save(); }) : null,
+                Ajuste("Modo oscuro", Tema.Oscuro, si => { Tema.Oscuro = si; return true; }),
+                Installer.IsInstalled ? Ajuste("Arrancar con Windows", Installer.Autostart, si => Installer.SetAutostart(si) && Settings.Cambiar("autostart", si)) : null,
                 Lista.Hacer("Probar los avisos", () => { HideNow(); app.Probar(); }),
                 Lista.Ir("Novedades", Log.Version, () => Ir(Pagina.Novedades, 1)));
             yield return new Grupo(
                 Lista.Fuera("Uso en claude.ai", () => Abrir("https://claude.ai/settings/usage")),
                 Lista.Fuera("Uso en ChatGPT", () => Abrir("https://chatgpt.com/codex/settings/usage")),
                 Lista.Fuera("The Reset Index", () => Abrir(Reinicios.Web))) { Margin = new Thickness(0, 8, 0, 0) };
+        }
+
+        UIElement Burbujas(string texto, string que)
+        {
+            var e = Conexion.Mirar(que);
+            return Lista.Interruptor(texto, e.Nota, e.Puesto, si => { app.ToggleBubbles(que, si); Repintar(); });
+        }
+
+        UIElement Ajuste(string texto, bool puesto, Func<bool, bool> cambiar)
+        {
+            return Lista.Interruptor(texto, null, puesto, si =>
+            {
+                bool bien = false;
+                try { bien = cambiar(si); } catch (Exception ex) { Log.Error("Cambiar «" + texto + "»", ex); }
+                if (!bien) app.NoGuardado();
+                Repintar();
+            });
         }
 
         // Tras tocar un ajuste se vuelve a leer, cuando el interruptor ha acabado de moverse: si no se ha podido cambiar, lo dice

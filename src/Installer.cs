@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -78,15 +79,28 @@ namespace ValleTokens
             return before;
         }
 
-        public static void Uninstall()
+        // false si no se ha podido y se deja como estaba
+        public static bool Uninstall()
         {
             Log.Info("Desinstalando.");
             StopRunning();
-            try { Conexion.Poner(false, false); } catch (Exception ex) { Log.Error("Quitar los hooks de permisos", ex); }
+            // Lo primero, que Claude y Codex dejen de llamar a un programa que ya no va a estar
+            List<string> mal;
+            while ((mal = Conexion.Quitar()).Count > 0)
+            {
+                var r = MessageBox.Show(string.Join("\n", mal) + "\n\nSi se desinstala así, seguirán llamando a un programa que ya no está.\n\nAnular: no desinstalar.\nReintentar: volver a probar.\nOmitir: desinstalar de todas formas.",
+                    "ValleTokens", MessageBoxButtons.AbortRetryIgnore, MessageBoxIcon.Warning);
+                if (r == DialogResult.Abort) { Log.Info("Desinstalación anulada."); return false; }
+                if (r == DialogResult.Ignore) break;
+            }
+            // Las burbujas abiertas se cierran solas al quitarlas, sin contestar. Hasta entonces, el programa está en uso.
+            for (int i = 0; i < 60 && Win.Burbujas().Count > 0; i++) Thread.Sleep(100);
+            Terminadas.Vaciar();
             SetAutostart(false);
             try { File.Delete(StartMenuLink); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
             DeleteFolderLater(InstallDir);
+            return true;
         }
 
         public static bool Autostart
@@ -98,7 +112,7 @@ namespace ValleTokens
             }
         }
 
-        public static void SetAutostart(bool on)
+        public static bool SetAutostart(bool on)
         {
             try
             {
@@ -108,8 +122,9 @@ namespace ValleTokens
                     else k.DeleteValue(AppName, false);
                 }
                 Log.Info("Arrancar con Windows: " + (on ? "sí" : "no") + ".");
+                return true;
             }
-            catch (Exception ex) { Log.Error("Cambiar el arranque con Windows", ex); }
+            catch (Exception ex) { Log.Error("Cambiar el arranque con Windows", ex); return false; }
         }
 
         // cierra el ValleTokens que esté en marcha (para poder sustituir el exe)
@@ -158,7 +173,9 @@ namespace ValleTokens
         {
             try
             {
-                var psi = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"" + dir + "\"");
+                // Lo intenta durante medio minuto, por si algo tarda en cerrarse
+                var psi = new ProcessStartInfo("cmd.exe", "/c for /l %i in (1,1,15) do if exist \"" + dir + "\" (ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"" + dir + "\")");
+                psi.WorkingDirectory = Path.GetTempPath();      // desde dentro de la carpeta no se podría borrar
                 psi.CreateNoWindow = true; psi.UseShellExecute = false; psi.WindowStyle = ProcessWindowStyle.Hidden;
                 Process.Start(psi);
             }

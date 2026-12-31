@@ -14,13 +14,13 @@ Cuando Claude Code o Codex necesitan tu permiso, sale una burbuja a la derecha c
 
 Con la **×** quitas la burbuja sin contestar: la pregunta sigue en Claude o en Codex. Si contestas en la ventana de Claude, la burbuja se quita sola.
 
-Si hay varias, se ven todas: las que no caben abiertas quedan plegadas en una línea con el nombre de su sesión, y se abren al pulsarlas. Cuando un comando, un plan o un correo no se ve entero, la burbuja dice cuántas líneas faltan. «No volver a preguntar» dice qué deja de preguntar y dónde, y no se ofrece para borrar ni para permisos sin límite.
+Si hay varias, se ven todas: las que no caben abiertas quedan plegadas en una línea con el nombre de su sesión, y se abren al pulsarlas. Cuando un comando, un plan o un correo no se ve entero, la burbuja dice cuántas líneas faltan. «No volver a preguntar» dice qué deja de preguntar y dónde, y solo se ofrece para cosas concretas y corrientes: nunca para borrar, para enviar o publicar, ni para permisos sin límite. Si la burbuja no entiende una petición entera, no deja permitirla: te lleva a Claude o a Codex.
 
 Cuando una sesión termina, o se para por un error, sale un aviso con su título y cómo acaba su respuesta. Se queda hasta que entras en la sesión, le escribes algo o lo quitas. Si Claude tiene agentes trabajando, espera a que acaben.
 
 Cada burbuja lleva el bichito de Claude o el icono de Codex, animado, para saber de un vistazo quién te llama.
 
-Las dos cosas vienen desactivadas. Actívalas en **Más**: «Permisos» y «Sesiones terminadas». Con «Probar los avisos» ves cómo son. Codex pide además confiar en ellas una vez: en sus ajustes, abre **Hooks** y pulsa **Confiar** en cada una.
+Las dos cosas vienen desactivadas. Actívalas en **Más**: «Permisos» y «Sesiones terminadas». Se pueden apagar cuando quieras: las burbujas abiertas se quitan sin contestar. Con «Probar los avisos» ves cómo son. Codex pide además confiar en ellas una vez: en sus ajustes, abre **Hooks** y pulsa **Confiar** en cada una.
 
 - Si te salen también los avisos propios de Claude o de Codex, apágalos en sus ajustes: las burbujas no dependen de ellos. La excepción son unos pocos permisos, como los del navegador en Codex, que solo llegan por esos avisos.
 - Si en Codex usas la revisión automática, la burbuja no sale: decide su revisor.
@@ -45,7 +45,7 @@ Windows puede avisar de que el programa no está firmado: «Más información» 
 
 ## Privacidad
 
-Las sesiones se leen solo en tu equipo y solo se envían a Anthropic y a OpenAI para pedir tu uso. A GitHub solo se le pregunta cuál es la última versión. Si activas los reinicios extra, se descarga cada 15 minutos o así la lista pública de The Reset Index, sin enviar ningún dato tuyo. De los permisos se apunta en tu equipo la hora, la aplicación y la respuesta, nunca la orden. De las sesiones terminadas se guarda el título y una frase de la respuesta mientras el aviso está a la vista. Nada de eso se envía. Los datos de uso salen de puntos de consulta no documentados que usan las propias Claude Code y Codex, y pueden cambiar.
+Las sesiones se leen solo en tu equipo y solo se envían a Anthropic y a OpenAI para pedir tu uso. A GitHub solo se le pregunta cuál es la última versión. Si activas los reinicios extra, se descarga cada 15 minutos o así la lista pública de The Reset Index, sin enviar ningún dato tuyo. De los permisos se apunta en tu equipo la hora, la aplicación y la respuesta, nunca la orden. De las sesiones terminadas se guarda el título y una frase de la respuesta mientras el aviso está a la vista; con ValleTokens cerrado no se guarda nada. Nada de eso se envía. Los datos de uso salen de puntos de consulta no documentados que usan las propias Claude Code y Codex, y pueden cambiar.
 
 ## Letra
 

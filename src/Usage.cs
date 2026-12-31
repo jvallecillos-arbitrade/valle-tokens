@@ -49,7 +49,14 @@ namespace ValleTokens
         {
             var s = new JavaScriptSerializer();
             s.MaxJsonLength = int.MaxValue;
-            return s.DeserializeObject(json) as Dictionary<string, object>;
+            try { return s.DeserializeObject(json) as Dictionary<string, object>; }
+            catch (Exception ex)
+            {
+                // El mensaje de Windows lleva dentro el texto entero, que puede ser una orden, unos ajustes o una sesión, y
+                // los errores acaban en el registro: solo se dice en qué posición falla
+                var m = Regex.Match(ex.Message, @"^[^{\[""]{0,200}?\((\d{1,9})\):");
+                throw new FormatException("no se entiende el JSON" + (m.Success ? " (posición " + m.Groups[1].Value + ")" : ""));
+            }
         }
 
         public static string Serialize(object o)
@@ -170,14 +177,6 @@ namespace ValleTokens
         {
             using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) return sr.ReadToEnd();
         }
-
-        // un trozo corto de una respuesta de error para el registro (nunca las respuestas buenas)
-        public static string Short(string s)
-        {
-            if (s == null) return "";
-            s = s.Replace('\r', ' ').Replace('\n', ' ');
-            return s.Length > 160 ? s.Substring(0, 160) + "…" : s;
-        }
     }
 
     // ---------------------------------------------------------------- Claude
@@ -248,7 +247,7 @@ namespace ValleTokens
                 st.Source = "api";
                 return st;
             }
-            Log.Warn("Uso de Claude: HTTP " + status + " " + Http.Short(body));
+            Log.Warn("Uso de Claude: HTTP " + status);
             if (status == 401) { NotConnected(st, true); return st; }
             if (status == 403)
             {
@@ -265,7 +264,6 @@ namespace ValleTokens
                 st.Error = "Claude pide esperar un poco entre consultas. Se reintentará a las " + backoffUntil.ToString("H:mm") + ".";
                 return st;
             }
-            Log.Warn("Uso de Claude: respuesta " + status);
             st.Error = "Claude no responde bien ahora mismo. Se reintentará.";
             return st;
         }
@@ -314,7 +312,7 @@ namespace ValleTokens
                 catch (Exception ex) { Log.Warn("Renovar la sesión de Claude (" + new Uri(url).Host + "): " + ex.Message); continue; }
                 if (status != 200)
                 {
-                    Log.Warn("Renovar la sesión de Claude (" + new Uri(url).Host + "): HTTP " + status + " " + Http.Short(resp));
+                    Log.Warn("Renovar la sesión de Claude (" + new Uri(url).Host + "): HTTP " + status);
                     continue;
                 }
                 var d = J.Parse(resp);
@@ -324,35 +322,46 @@ namespace ValleTokens
                 if (nrt == "") nrt = rt;
                 double expiresIn = J.Num(d, "expires_in") ?? 3600;
                 long expiresAt = (long)((DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds + expiresIn * 1000);
-                if (!Save(file, at, nrt, expiresAt)) return false;
-                o["accessToken"] = at;
-                o["refreshToken"] = nrt;
-                o["expiresAt"] = expiresAt;
-                Log.Info("Sesión de Claude renovada (" + new Uri(url).Host + ").");
-                return true;
+                var queda = Save(file, rt, at, nrt, expiresAt);
+                if (queda == null) return false;
+                o = queda;
+                return J.Str(o, "accessToken") != "" && !Expired(o);
             }
             return false;
         }
 
-        static bool Save(string file, string at, string rt, long expiresAt)
+        // Guarda lo renovado, si la sesión del archivo sigue siendo la que lo pidió: entretanto se puede haber entrado con otra
+        // cuenta o salido. Devuelve la que queda en el archivo; null si no se ha podido guardar.
+        static Dictionary<string, object> Save(string file, string antes, string at, string rt, long expiresAt)
         {
-            try
+            for (int i = 0; ; i++)
             {
-                var root = J.Parse(File.ReadAllText(file)) ?? new Dictionary<string, object>();
-                var o = J.Obj(root, "claudeAiOauth");
-                if (o == null) { o = new Dictionary<string, object>(); root["claudeAiOauth"] = o; }
-                o["accessToken"] = at;
-                o["refreshToken"] = rt;
-                o["expiresAt"] = expiresAt;
-                string tmp = file + ".valletokens.tmp";
-                File.WriteAllText(tmp, J.Serialize(root), new UTF8Encoding(false));
-                File.Replace(tmp, file, null);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Guardar la sesión renovada de Claude Code", ex);
-                return false;
+                string tmp = file + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".valletokens.tmp";
+                try
+                {
+                    var root = J.Parse(File.ReadAllText(file));
+                    var o = J.Obj(root, "claudeAiOauth");
+                    if (o == null || J.Str(o, "refreshToken") != antes)
+                    {
+                        Log.Info("La sesión de Claude ha cambiado mientras se renovaba: se deja la nueva.");
+                        return o ?? new Dictionary<string, object>();
+                    }
+                    o["accessToken"] = at;
+                    o["refreshToken"] = rt;
+                    o["expiresAt"] = expiresAt;
+                    File.WriteAllText(tmp, J.Serialize(root), new UTF8Encoding(false));
+                    File.Replace(tmp, file, null);
+                    Log.Info("Sesión de Claude renovada.");
+                    return o;
+                }
+                catch (Exception ex)
+                {
+                    try { File.Delete(tmp); } catch { }
+                    // En uso un momento: el acceso anterior ya no vale, así que merece la pena insistir
+                    if ((ex is IOException && !(ex is FileNotFoundException) || ex is FormatException) && i < 10) { System.Threading.Thread.Sleep(200); continue; }
+                    Log.Error("Guardar la sesión renovada de Claude Code", ex);
+                    return null;
+                }
             }
         }
 
@@ -607,14 +616,14 @@ namespace ValleTokens
                 st.Source = "api";
                 return st;
             }
-            Log.Warn("Uso de Codex: HTTP " + status + " " + Http.Short(body));
+            Log.Warn("Uso de Codex: HTTP " + status);
             if (status == 401 || status == 403)
             {
                 st.NeedsLogin = true;
-                st.Error = "La sesión de Codex ha caducado. Abre Codex y se renovará sola.";
+                st.Error = "La sesión ha caducado. Al abrirlo se renueva sola.";
+                st.ActionLabel = "Abrir Codex"; st.Action = () => Win.Abrir(null, Peticion.AumidCodex);
                 return st;
             }
-            Log.Warn("Uso de Codex: respuesta " + status);
             st.Error = "ChatGPT no responde bien ahora mismo. Se reintentará.";
             return st;
         }

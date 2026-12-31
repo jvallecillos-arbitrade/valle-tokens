@@ -54,7 +54,7 @@ namespace ValleTokens
             }
             catch (Exception e)
             {
-                Registro.Anotar(string.Join(" ", args.Take(2)), "", "error", e.GetType().Name + ": " + e.Message);
+                Registro.Anotar(string.Join(" ", args.Take(2)), "", "error", e.GetType().Name + (e.TargetSite == null ? "" : " en " + e.TargetSite.Name));
                 return 0;
             }
         }
@@ -84,15 +84,22 @@ namespace ValleTokens
             }
         }
 
-        // ¿Se abrió ya una burbuja con botones para esta sesión alrededor de ese momento?
-        public static bool HuboBurbuja(string sesion, DateTime momentoUtc)
+        // ¿Es este aviso de Windows el de una petición que ya ha tenido su burbuja? Claude avisa a la vez que la abre; Codex,
+        // solo cuando se quita sin contestar y pregunta él. Cada burbuja vale por un aviso: el siguiente ya es otra petición.
+        static readonly HashSet<string> contadas = new HashSet<string>();
+        public static bool HuboBurbuja(string app, string sesion, DateTime momentoUtc)
         {
             try
             {
                 if (string.IsNullOrEmpty(sesion) || !File.Exists(Ruta)) return false;
-                return File.ReadAllLines(Ruta).Reverse().Take(200).Select(l => l.Split('\t')).Any(c =>
-                    c.Length >= 4 && c[2] == sesion && c[3] == "abre" &&
-                    Math.Abs((DateTime.Parse(c[0], null, System.Globalization.DateTimeStyles.RoundtripKind) - momentoUtc).TotalSeconds) <= 8);
+                string suceso = app == "codex" ? "sin contestar" : "abre";
+                var suya = File.ReadAllLines(Ruta).Reverse().Take(200).Where(l => !contadas.Contains(l)).Select(l => new { Linea = l, C = l.Split('\t') })
+                    .Where(x => x.C.Length >= 4 && x.C[2] == sesion && x.C[3] == suceso)
+                    .Select(x => new { x.Linea, Lejos = Math.Abs((DateTime.Parse(x.C[0], null, System.Globalization.DateTimeStyles.RoundtripKind) - momentoUtc).TotalSeconds) })
+                    .Where(x => x.Lejos <= 8).OrderBy(x => x.Lejos).FirstOrDefault();
+                if (suya == null) return false;
+                contadas.Add(suya.Linea);
+                return true;
             }
             catch (Exception) { return false; }
         }
@@ -110,6 +117,25 @@ namespace ValleTokens
             return l == null || l is string ? new Dic[0] : l.Cast<object>().OfType<Dic>();
         }
 
+        // La lista completa, o null si no lo es o lleva algo que no se entiende: lo que falte no se vería
+        public static List<Dic> Entera(Dic d, string k)
+        {
+            var l = Ver(d, k) as IEnumerable;
+            if (l == null || l is string || l is Dic) return null;
+            var todo = l.Cast<object>().Select(x => x as Dic).ToList();
+            return todo.Contains(null) ? null : todo;
+        }
+
+        // Para comparar: sin depender del orden de los campos ni de los saltos de línea
+        public static string Llano(object o)
+        {
+            var d = o as Dic;
+            if (d != null) return "{" + string.Join(",", d.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => J.Serialize(p.Key) + ":" + Llano(p.Value))) + "}";
+            var l = o as IEnumerable;
+            if (l != null && !(o is string)) return "[" + string.Join(",", l.Cast<object>().Select(Llano)) + "]";
+            return J.Serialize(o is string ? ((string)o).Replace("\r\n", "\n").Trim() : o);
+        }
+
         // Argumentos de una herramienta en forma legible: "nombre: valor", una línea por dato.
         public static string Legible(object o, string sangria = "", Func<string, string> nombre = null)
         {
@@ -117,7 +143,7 @@ namespace ValleTokens
             if (d != null) return string.Join("\n", d.Select(p => sangria + (nombre == null ? p.Key : nombre(p.Key)) + ": " + Hijo(p.Value, sangria, nombre)));
             var l = o as IEnumerable;
             if (l != null && !(o is string)) return string.Join("\n", l.Cast<object>().Select(x => sangria + "- " + Hijo(x, sangria, nombre)));
-            return Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture);
+            return o is bool ? ((bool)o ? "sí" : "no") : Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture);
         }
         static bool Compuesto(object v) { return v is Dic || (v is IEnumerable && !(v is string)); }
         static string Hijo(object v, string s, Func<string, string> nombre)
@@ -146,7 +172,10 @@ namespace ValleTokens
         public string TextoAbrir;       // lo que hace la fila de la sesión; null = no se puede abrir
         public bool AbrirCierra;        // en Codex, abrir la app cede la decisión a su propio aviso
         public string Aviso = "";       // lo que no puede pasar desapercibido, en rojo
-        public string Regla;            // lo que dejaría de preguntar, si se marca la casilla
+        public string Nota = "";        // lo demás que se permite con ello
+        public string Herramienta;      // su nombre de verdad, si el título lo dice en español
+        public string Regla;            // lo que dejaría de preguntar, si se marca la casilla…
+        public List<Dic> Reglas;        // …y las reglas que se devuelven, que son justo las que se leen ahí
         public Pregunta Pregunta;       // la que hace Claude, si es una sola
         public bool SoloAviso;          // no se contesta aquí: lleva a la aplicación
         public Func<bool> SigueViva;    // null = hasta que se conteste
@@ -196,10 +225,11 @@ namespace ValleTokens
             else
             {
                 // Codex lanza el hook antes de saber si lo resolverá su revisor automático. Si lo hay, no se le frena.
+                // Si no se puede saber quién decide, tampoco: pregunta Codex, y su aviso de Windows sale en una burbuja.
                 string revisor = RevisorDeCodex(Json.Texto(d, "transcript_path"), Json.Texto(d, "turn_id"));
                 if (revisor != "" && revisor != "user")
                 {
-                    Registro.Anotar(app, sesion, "revisor", herramienta);
+                    Registro.Anotar(app, sesion, revisor == null ? "revisor sin saber" : "revisor", herramienta);
                     return 0;
                 }
             }
@@ -209,13 +239,14 @@ namespace ValleTokens
             var padres = new Padres();
             // En Codex pregunta antes la burbuja: allí no hay nada que contestar mientras tanto
             var seguimiento = app == "claude" ? new Seguimiento(d) : null;
-            p.SigueViva = () => padres.Vivos() && (seguimiento == null || !seguimiento.Contestada());
+            p.SigueViva = () => !Permisos.EnPausa("permisos") && padres.Vivos() && (seguimiento == null || !seguimiento.Contestada());
             p.Enlace = Peticion.EnlaceA(app, sesion);
             p.Conversacion = Terminadas.Titulo(app, sesion, Json.Texto(d, "transcript_path"));
             var r2 = Burbuja.Mostrar(p);
+            if (Permisos.EnPausa("permisos")) r2.Decision = Decision.Ninguna;      // se han apagado mientras tanto
             Registro.Anotar(app, sesion, r2.Decision == Decision.Si ? "permitido" : r2.Decision == Decision.No ? "denegado" : "sin contestar", herramienta);
 
-            string salida = Salida(app, d, r2);
+            string salida = Salida(app, d, p, r2);
             if (salida != null)
             {
                 var bytes = new UTF8Encoding(false).GetBytes(salida);
@@ -234,7 +265,7 @@ namespace ValleTokens
             }
         }
 
-        static string Salida(string app, Dic d, Respuesta r)
+        static string Salida(string app, Dic d, Peticion p, Respuesta r)
         {
             if (r.Decision == Decision.Ninguna) return null;
             var dec = new Dic();
@@ -254,36 +285,42 @@ namespace ValleTokens
                     var entrada = J.Obj(d, "tool_input") ?? new Dic();
                     if (h == "AskUserQuestion") { var e = new Dic(entrada); e["answers"] = r.Contestado; dec["updatedInput"] = e; }
                     else if (h == "ExitPlanMode") dec["updatedInput"] = entrada;
-                    if (r.Recordar) dec["updatedPermissions"] = Traductor.ReglasOfrecidas(d).ToArray();
+                    if (r.Recordar && p.Reglas != null) dec["updatedPermissions"] = p.Reglas.ToArray();
                 }
             }
             return J.Serialize(new Dic { { "hookSpecificOutput", new Dic { { "hookEventName", "PermissionRequest" }, { "decision", dec } } } });
         }
 
+        // Quién decide en ese turno. Codex puede tardar un momento en apuntarlo; null si no se llega a saber.
         static string RevisorDeCodex(string ruta, string turno)
         {
-            string ultimo = "";
-            try
+            var limite = DateTime.UtcNow.AddSeconds(2);
+            long leido = -1;
+            while (turno != "")
             {
-                if (!File.Exists(ruta)) return "";
-                using (var f = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                using (var r = new StreamReader(f, Encoding.UTF8))
+                try
                 {
-                    string l;
-                    while ((l = r.ReadLine()) != null)
-                    {
-                        if (l.IndexOf("\"turn_context\"", StringComparison.Ordinal) < 0) continue;
-                        Dic o;
-                        try { o = J.Parse(l); } catch (Exception) { continue; }
-                        if (Json.Texto(o, "type") != "turn_context") continue;
-                        var c = J.Obj(o, "payload");
-                        ultimo = Json.Texto(c, "approvals_reviewer");
-                        if (Json.Texto(c, "turn_id") == turno) return ultimo;
-                    }
+                    if (File.Exists(ruta) && new FileInfo(ruta).Length != leido)
+                        using (var f = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        using (var r = new StreamReader(f, Encoding.UTF8))
+                        {
+                            leido = f.Length;
+                            string l;
+                            while ((l = r.ReadLine()) != null)
+                            {
+                                if (l.IndexOf("\"turn_context\"", StringComparison.Ordinal) < 0 || l.IndexOf(turno, StringComparison.Ordinal) < 0) continue;
+                                Dic o;
+                                try { o = J.Parse(l); } catch (Exception) { continue; }
+                                var c = J.Obj(o, "payload");
+                                if (Json.Texto(o, "type") == "turn_context" && Json.Texto(c, "turn_id") == turno) return Json.Texto(c, "approvals_reviewer");
+                            }
+                        }
                 }
+                catch (Exception) { }
+                if (DateTime.UtcNow > limite) break;
+                Thread.Sleep(100);
             }
-            catch (Exception) { }
-            return ultimo;
+            return null;
         }
 
         public static int Probar()
@@ -309,6 +346,17 @@ namespace ValleTokens
 
         public static string Dato(string k) { string v; return Datos.TryGetValue(k, out v) ? v : k; }
 
+        // Solo las que leen: enviar, publicar o cambiar algo va cada vez a un sitio distinto, y se pregunta cada vez
+        public static bool SoloLee(string h)
+        {
+            var partes = h.Split(new[] { "__" }, 3, StringSplitOptions.None);
+            if (partes.Length < 3) return false;
+            var x = Trozos(partes[2]);
+            return Regex.IsMatch(x[0], Lee) && !x.Any(y => Regex.IsMatch(y, "^(run|exec|execute|eval|sql|command|script|shell|terminal)$") || Verbos.ContainsKey(y) && !Regex.IsMatch(y, Lee));
+        }
+        const string Lee = "^(get|read|fetch|list|search|find)$";
+        static string[] Trozos(string h) { return Regex.Replace(h, "([a-z])([A-Z])", "$1_$2").ToLowerInvariant().Split('_', '-'); }
+
         // mcp__servidor__herramienta: «enviar un mensaje con Gmail» o, si no se sabe decir, «usar send_x de Gmail»
         public static string Conector(string h, string servidor)
         {
@@ -316,7 +364,7 @@ namespace ValleTokens
             if (servidor == "") servidor = partes.Length > 1 ? partes[1] : "";
             if (Regex.IsMatch(servidor, "^[0-9a-f]{8}-[0-9a-f-]{27}$")) servidor = "un conector";
             if (partes.Length < 3 || partes[2] == "") return "usar " + servidor;
-            var x = Regex.Replace(partes[2], "([a-z])([A-Z])", "$1_$2").ToLowerInvariant().Split('_', '-');
+            var x = Trozos(partes[2]);
             string verbo = null, cosa = null;
             if (x.Length == 2) { Verbos.TryGetValue(x[0], out verbo); Cosas.TryGetValue(x[1], out cosa); }
             return verbo == null || cosa == null ? "usar " + partes[2] + " de " + servidor : verbo + " " + cosa + " con " + servidor;
@@ -326,6 +374,61 @@ namespace ValleTokens
     // Convierte la petición técnica en algo que se entiende de un vistazo.
     static class Traductor
     {
+        // Lo que tiene que venir, y en texto, para saber qué se pide. Con «?», puede venir vacío.
+        static readonly Dictionary<string, string> Hace = new Dictionary<string, string>
+        {
+            { "Bash", "command" }, { "PowerShell", "command" }, { "Monitor", "command" }, { "apply_patch", "command" },
+            { "Edit", "file_path|old_string?|new_string?" }, { "MultiEdit", "file_path" }, { "Write", "file_path|content?" },
+            { "Read", "file_path" }, { "WebFetch", "url" }, { "WebSearch", "query" }, { "ExitPlanMode", "plan" }
+        };
+        // Lo demás que ya se dice en la burbuja o no cambia lo que se permite. Cualquier otro dato se enseña tal cual.
+        static readonly Dictionary<string, string> Dicho = new Dictionary<string, string>
+        {
+            { "Bash", "description|timeout|run_in_background|dangerouslyDisableSandbox|sandbox_permissions" }, { "PowerShell", "description|timeout|run_in_background|dangerouslyDisableSandbox" },
+            { "Monitor", "description|timeout|timeout_ms|persistent|dangerouslyDisableSandbox" }, { "apply_patch", "description|sandbox_permissions" }, { "Edit", "replace_all" }, { "MultiEdit", "edits" },
+            { "Write", "" }, { "Read", "offset|limit|pages" }, { "WebFetch", "prompt|offset" }, { "WebSearch", "mode" }, { "ExitPlanMode", "planFilePath|allowedPrompts" }
+        };
+
+        static bool SeEntiende(string h, Dic e)
+        {
+            string hace;
+            if (!Hace.TryGetValue(h, out hace)) return true;
+            foreach (var k in hace.Split('|'))
+            {
+                var v = Json.Ver(e, k.TrimEnd('?')) as string;
+                if (v == null || v.Trim() == "" && !k.EndsWith("?")) return false;
+            }
+            if (h != "MultiEdit") return true;
+            var l = Json.Entera(e, "edits");
+            return l != null && l.Count > 0 && l.All(x => Json.Ver(x, "old_string") is string && Json.Ver(x, "new_string") is string);
+        }
+
+        // Los datos que no salen en ningún otro sitio de la burbuja
+        static string Resto(string h, Dic e)
+        {
+            string hace, dicho;
+            if (!Hace.TryGetValue(h, out hace) || !Dicho.TryGetValue(h, out dicho)) return "";
+            var suyos = hace.Replace("?", "").Split('|');
+            var otros = dicho.Split('|');
+            var r = new Dic();
+            foreach (var p in e)
+            {
+                // Un sí o no, un número o un texto donde toca. Si viene otra cosa, no se ha entendido: se enseña.
+                bool bien = p.Key == "edits" || p.Key == "allowedPrompts" ? Json.Entera(e, p.Key) != null
+                    : p.Key == "run_in_background" || p.Key == "persistent" || p.Key == "dangerouslyDisableSandbox" || p.Key == "replace_all" ? p.Value is bool
+                    : p.Key == "timeout" || p.Key == "timeout_ms" || p.Key == "offset" || p.Key == "limit" ? p.Value is ValueType : p.Value is string;
+                if (p.Value != null && !suyos.Contains(p.Key) && !(otros.Contains(p.Key) && bien)) r[p.Key] = p.Value;
+            }
+            return Json.Legible(r);
+        }
+
+        // Aquí no se puede decidir: avisa y lleva a la aplicación
+        static void SoloAviso(Peticion p, string porque)
+        {
+            p.Aviso = porque;
+            p.SoloAviso = true; p.TextoSi = p.TextoAbrir; p.TextoNo = null; p.Regla = null; p.Reglas = null; p.Pregunta = null;
+        }
+
         public static Peticion Traducir(string app, Dic d)
         {
             string h = Json.Texto(d, "tool_name");
@@ -339,80 +442,113 @@ namespace ValleTokens
             if (archivo == "") archivo = Json.Texto(e, "notebook_path");
             string nombre = archivo == "" ? "" : Path.GetFileName(archivo.Replace('/', '\\'));
 
-            if (h == "AskUserQuestion")
+            bool entendida = SeEntiende(h, e);
+            if (h == "AskUserQuestion") Preguntar(p, e);
+            else if (!entendida)
             {
-                // Una se contesta en la burbuja. Varias no caben bien: solo avisa, y se contestan en Claude.
-                var todas = Json.Lista(e, "questions").ToList();
-                p.Titulo = p.Nombre + " te pregunta"; p.Descripcion = "";
-                var ops = todas.Count == 1 ? Json.Lista(todas[0], "options").ToList() : new List<Dic>();
-                if (ops.Count > 0 && ops.All(o => Json.Texto(o, "label").Trim() != ""))
-                {
-                    p.Pregunta = new Pregunta { Texto = Json.Texto(todas[0], "question"), Varias = J.Bool(todas[0], "multiSelect") };
-                    foreach (var o in ops)
-                        p.Pregunta.Opciones.Add(new Opcion { Etiqueta = Json.Texto(o, "label"), Descripcion = Json.Texto(o, "description") });
-                    p.TextoSi = "Responder"; p.TextoNo = null;
-                    // Lo que se pregunta, de título; lo que lo explica, debajo
-                    string t = p.Pregunta.Texto.Trim();
-                    var m = Regex.Match(t, @"^([^¿]*[.:!?»\n])\s*(¿.*)$", RegexOptions.Singleline);
-                    if (m.Success) { p.Titulo = m.Groups[2].Value; p.Descripcion = m.Groups[1].Value; }
-                    else if (t.Length <= 120) p.Titulo = t;
-                    else p.Descripcion = t;
-                    // Las muy largas van en medio, que es lo que se desplaza
-                    if (p.Titulo.Length > 160 || p.Descripcion.Length > 320) { p.Titulo = p.Nombre + " te pregunta"; p.Descripcion = ""; p.Detalle = t; p.Monoespaciado = false; }
-                }
-                else
-                {
-                    p.SoloAviso = true; p.TextoSi = p.TextoAbrir; p.TextoNo = null;
-                    if (todas.Count > 0) p.Descripcion = Recorte(Json.Texto(todas[0], "question"), 160);
-                    if (todas.Count > 1) p.Descripcion += "\nY " + (todas.Count == 2 ? "otra pregunta" : todas.Count - 1 + " preguntas más");
-                }
+                p.Titulo = p.Nombre + " espera tu respuesta"; p.Detalle = h + "\n" + Json.Legible(e);
+                SoloAviso(p, "No se entiende lo que pide");
             }
             else if (h == "ExitPlanMode")
             {
                 p.Titulo = "¿Aprobar este plan?"; p.TextoSi = "Aprobar"; p.TextoNo = "Seguir planificando";
                 p.Monoespaciado = false;
-                p.Detalle = Regex.Replace(Json.Texto(e, "plan"), @"(?m)^#{1,6}[ \t]+|\*\*(?=\S)|(?<=\S)\*\*|`", "");
+                p.Detalle = Plan(Json.Texto(e, "plan"));
+                var con = Json.Entera(e, "allowedPrompts");
+                if (con != null && con.Count > 0) p.Nota = "Al aprobarlo permites también:\n" + string.Join("\n", con.Select(x => "- " + (Json.Texto(x, "prompt") != "" && x.Count == 2 && Json.Texto(x, "tool") != "" ? Json.Texto(x, "prompt") + " (" + Json.Texto(x, "tool") + ")" : Json.Legible(x).Replace("\n", ", "))));
             }
             else if (h == "Bash" || h == "PowerShell" || h == "Monitor")
             {
                 p.Titulo = "¿Ejecutar este comando?"; p.Detalle = Json.Texto(e, "command"); p.Descripcion = Dice(p, Json.Texto(e, "description"));
                 if (J.Bool(e, "dangerouslyDisableSandbox")) p.Aviso = "Sin la protección de " + p.Nombre;
+                if (J.Bool(e, "run_in_background") || h == "Monitor") p.Nota = "Sigue en segundo plano" + (J.Bool(e, "persistent") ? " hasta que acabe la sesión" : "");
             }
-            else if (h == "apply_patch") Parche(p, Json.Texto(e, "command"));
+            else if (h == "apply_patch") { Parche(p, Json.Texto(e, "command")); p.Descripcion = Dice(p, Json.Texto(e, "description")); }
             else if (h == "Edit") { p.Titulo = "¿Editar " + nombre + "?"; p.EsCambio = true; p.Detalle = archivo + "\n\n" + Cambio(e); }
             else if (h == "MultiEdit") { p.Titulo = "¿Editar " + nombre + "?"; p.EsCambio = true; p.Detalle = archivo + "\n\n" + string.Join("\n\n", Json.Lista(e, "edits").Select(Cambio)); }
-            else if (h == "Write") { p.Titulo = "¿Escribir " + nombre + "?"; p.Detalle = archivo + "\n\n" + Json.Texto(e, "content"); }
+            else if (h == "Write") { p.Titulo = "¿Escribir " + nombre + "?"; p.Detalle = archivo + "\n\n" + (Json.Texto(e, "content") == "" ? "\u27E8archivo vacío\u27E9" : Json.Texto(e, "content")); }
             else if (h == "Read") { p.Titulo = "¿Leer " + nombre + "?"; p.Detalle = archivo; }
             else if (h == "WebFetch") { p.Titulo = "¿Abrir esta web?"; p.Detalle = Json.Texto(e, "url"); p.Descripcion = Dice(p, Json.Texto(e, "prompt")); }
             else if (h == "WebSearch") { p.Titulo = "¿Buscar en internet?"; p.Detalle = Json.Texto(e, "query"); }
             else if (h.StartsWith("mcp__"))
             {
-                p.Titulo = "¿" + J.Cap(Palabras.Conector(h, Json.Texto(J.Obj(d, "mcp_server"), "name"))) + "?";
+                p.Titulo = "¿" + J.Cap(Palabras.Conector(h, Json.Texto(J.Obj(d, "mcp_server"), "name"))) + "?"; p.Herramienta = h;
                 p.Detalle = Json.Legible(e, "", Palabras.Dato); p.Monoespaciado = false;
             }
             else { p.Titulo = "¿Usar " + h + "?"; p.Detalle = Json.Legible(e); }
 
-            // Una petición que no se sepa resumir se enseña entera: nunca un «Permitir» a ciegas.
-            if (h != "AskUserQuestion" && p.Detalle.Trim() == "") p.Detalle = e.Count > 0 ? Json.Legible(e) : h;
-
-            if (app == "claude" && h != "AskUserQuestion" && h != "ExitPlanMode") p.Regla = TextoRegla(ReglasOfrecidas(d), Json.Texto(J.Obj(d, "mcp_server"), "name"));
-            p.Titulo = Visible(p.Titulo); p.Descripcion = Visible(p.Descripcion); p.Detalle = SinHuecos(Visible(p.Detalle)); p.Aviso = Visible(p.Aviso);
-            // Lo que no cabe entero no se puede permitir desde aquí
-            if (p.Detalle.Length > MaxDetalle)
+            if (entendida && h != "AskUserQuestion")
             {
-                p.Detalle = p.Detalle.Substring(0, MaxDetalle);
-                p.Aviso = "Demasiado largo para verlo entero aquí";
-                p.SoloAviso = true; p.TextoSi = p.TextoAbrir; p.TextoNo = null; p.Regla = null; p.Pregunta = null;
+                // Codex, fuera de su zona protegida o con más permisos de los normales
+                string caja = Json.Texto(e, "sandbox_permissions");
+                if (caja != "" && caja != "use_default") p.Aviso = string.Join(". ", new[] { p.Aviso, caja == "require_escalated" ? "Sin la protección de " + p.Nombre : "Con más permisos de los normales (" + caja + ")" }.Where(x => x != ""));
+                string resto = Resto(h, e);
+                if (resto.Length > 200) p.Detalle += "\n\n" + resto; else if (resto != "") p.Nota = (p.Nota + "\n" + resto).Trim();
+                // Una petición que no se sepa resumir se enseña entera: nunca un «Permitir» a ciegas.
+                if (p.Detalle.Trim() == "") p.Detalle = e.Count > 0 ? Json.Legible(e) : h;
+                if (app == "claude" && h != "ExitPlanMode") Recordar(p, d);
             }
+
+            // La cabecera no se desplaza: lo largo, a la parte que sí
+            if (p.Titulo.Length > 160) { p.Detalle = p.Titulo + "\n\n" + p.Detalle; p.Titulo = Recorte(p.Titulo, 100); }
+            // Lo que no cabe entero no se puede permitir desde aquí. Se mira antes de resumir los huecos.
+            p.Detalle = Visible(p.Detalle);
+            if (p.Detalle.Length + p.Nota.Length > MaxDetalle) { p.Detalle = Recorte(p.Detalle, MaxDetalle); p.Nota = Recorte(p.Nota, 1000); SoloAviso(p, "Demasiado largo para verlo entero aquí"); }
+            p.Titulo = Visible(p.Titulo); p.Descripcion = Visible(p.Descripcion); p.Detalle = SinHuecos(p.Detalle); p.Aviso = Visible(p.Aviso); p.Nota = SinHuecos(Visible(p.Nota));
             return p;
         }
 
         const int MaxDetalle = 60000;
 
-        static string Recorte(string s, int max) { s = s.Trim(); return s.Length <= max ? s : s.Substring(0, max).TrimEnd() + "…"; }
+        // Una pregunta se contesta en la burbuja. Varias no caben bien, a Codex no se le puede dar la respuesta desde aquí, y una
+        // que no se entienda entera tampoco: solo avisa, y se contesta en su ventana.
+        static void Preguntar(Peticion p, Dic e)
+        {
+            var todas = Json.Entera(e, "questions");
+            p.Titulo = p.Nombre + " te pregunta";
+            string t = todas != null && todas.Count > 0 ? Json.Texto(todas[0], "question").Trim() : "";
+            var ops = todas != null && todas.Count == 1 && t != "" && p.App == "claude" ? Json.Entera(todas[0], "options") : null;
+            if (ops == null || ops.Count == 0 || ops.Any(o => Json.Texto(o, "label").Trim() == ""))
+            {
+                SoloAviso(p, "");
+                p.Descripcion = Recorte(UnaLinea(t), todas != null && todas.Count > 1 ? 160 : 320);
+                if (todas != null && todas.Count > 1) p.Descripcion += "\nY " + (todas.Count == 2 ? "otra pregunta" : todas.Count - 1 + " preguntas más");
+                return;
+            }
+            p.Pregunta = new Pregunta { Texto = Json.Texto(todas[0], "question"), Varias = J.Bool(todas[0], "multiSelect") };
+            foreach (var o in ops) p.Pregunta.Opciones.Add(new Opcion { Etiqueta = Json.Texto(o, "label"), Descripcion = Json.Texto(o, "description") });
+            p.TextoSi = "Responder"; p.TextoNo = null;
+            // Lo que se pregunta, de título; lo que lo explica, debajo
+            var m = Regex.Match(t, @"^([^¿]*[.:!?»\n])\s*(¿.*)$", RegexOptions.Singleline);
+            if (m.Success) { p.Titulo = m.Groups[2].Value; p.Descripcion = m.Groups[1].Value.Trim(); }
+            else if (t.Length <= 120) p.Titulo = t;
+            else p.Descripcion = t;
+            // Las muy largas van en medio, que es lo que se desplaza
+            if (p.Titulo.Length > 160 || p.Descripcion.Length > 320 || p.Titulo.Count(x => x == '\n') > 2 || p.Descripcion.Count(x => x == '\n') > 5)
+            { p.Titulo = p.Nombre + " te pregunta"; p.Descripcion = ""; p.Detalle = t; p.Monoespaciado = false; }
+        }
+
+        // Sin las almohadillas de los títulos ni los asteriscos de las negritas. Nada más: los comandos, las rutas y los
+        // patrones (**/*.csv) tienen que leerse como son.
+        static string Plan(string s)
+        {
+            bool codigo = false;
+            var l = s.Replace("\r\n", "\n").Split('\n');
+            for (int i = 0; i < l.Length; i++)
+            {
+                if (Regex.IsMatch(l[i], @"^\s*(```|~~~)")) { codigo = !codigo; continue; }
+                if (codigo) continue;
+                l[i] = Regex.Replace(l[i], @"^#{1,6}[ \t]+(?=\S)", "");
+                l[i] = Regex.Replace(l[i], @"(?<![\w*/\\`])\*\*([\w¿¡«(""][^*`/\\]*)\*\*(?![\w*/\\`])", "$1");
+            }
+            return string.Join("\n", l);
+        }
+
+        public static string Recorte(string s, int max) { s = s.Trim(); return s.Length <= max ? s : s.Substring(0, max).TrimEnd() + "…"; }
+        static string UnaLinea(string s) { return Regex.Replace(s, @"\s+", " ").Trim(); }
 
         // Lo que explica quien pide, entre comillas: que no parezca que lo dice esta aplicación
-        static string Dice(Peticion p, string s) { return s.Trim() == "" ? "" : p.Nombre + ": «" + Recorte(s, 300) + "»"; }
+        static string Dice(Peticion p, string s) { return s.Trim() == "" ? "" : p.Nombre + ": «" + Recorte(UnaLinea(s), 300) + "»"; }
 
         // Muchas líneas o espacios seguidos podrían dejar el final de un comando fuera de la vista: se dice cuántos son
         static string SinHuecos(string s)
@@ -461,42 +597,76 @@ namespace ValleTokens
         }
         static string Verbo(string v) { return v == "Add" ? "Crear" : v == "Delete" ? "Borrar" : "Editar"; }
 
-        // Solo reglas concretas de «permitir» que propone el propio Claude. Nunca cambios de modo ni de carpetas.
-        public static List<Dic> ReglasOfrecidas(Dic d)
+        // «No volver a preguntar»: qué se deja de preguntar y dónde, con reglas concretas de «permitir» que propone el propio
+        // Claude. Se devuelven solo las que se leen. No se ofrece si alguna es muy amplia, sirve para borrar o no se sabe decir.
+        static void Recordar(Peticion p, Dic d)
         {
-            return Json.Lista(d, "permission_suggestions").Where(s => Json.Texto(s, "type") == "addRules" &&
-                Json.Texto(s, "behavior") == "allow" && Json.Lista(s, "rules").Any()).ToList();
-        }
-
-        // Qué se deja de preguntar y dónde. null = no se ofrece: es algo demasiado amplio o que borra, o no cabe contarlo.
-        static string TextoRegla(List<Dic> sugerencias, string servidor)
-        {
+            string mia = Json.Texto(d, "tool_name"), servidor = Json.Texto(J.Obj(d, "mcp_server"), "name");
             var lineas = new List<string>();
-            foreach (var donde in sugerencias.GroupBy(s => Json.Texto(s, "destination")))
+            var reglas = new List<Dic>();
+            foreach (var donde in Json.Lista(d, "permission_suggestions").Where(s => Json.Texto(s, "type") == "addRules" && Json.Texto(s, "behavior") == "allow").GroupBy(s => Json.Texto(s, "destination")))
             {
                 string alcance = donde.Key == "session" ? "en esta sesión" : donde.Key == "userSettings" ? "en todas tus carpetas" :
                     donde.Key == "localSettings" || donde.Key == "projectSettings" ? "en esta carpeta" : null;
-                var que = donde.SelectMany(s => Json.Lista(s, "rules")).Select(r => Que(Json.Texto(r, "toolName"), Json.Texto(r, "ruleContent"), servidor)).Distinct().ToList();
-                if (alcance == null || que.Contains(null)) return null;
-                lineas.Add(string.Join(", ", que) + ", " + alcance);
+                var que = new Dictionary<string, Dic>();      // lo que se lee y su regla
+                foreach (var s in donde)
+                {
+                    var l = Json.Entera(s, "rules");
+                    if (l == null || alcance == null) return;
+                    foreach (var r in l)
+                    {
+                        string h = Json.Texto(r, "toolName"), c = Json.Texto(r, "ruleContent"), dice = Que(h, c, mia, servidor);
+                        if (dice == null || r.Any(k => !(k.Value is string) && k.Value != null || k.Key != "toolName" && k.Key != "ruleContent")) return;
+                        var regla = new Dic { { "toolName", h } };
+                        if (c != "") regla["ruleContent"] = c;
+                        Dic otra;
+                        if (!que.TryGetValue(dice, out otra)) que[dice] = regla;
+                        else if (Json.Llano(otra) != Json.Llano(regla)) return;     // dos distintas que se leerían igual
+                    }
+                }
+                if (que.Count == 0) continue;
+                lineas.Add(string.Join(", ", que.Keys) + ", " + alcance);
+                reglas.Add(new Dic { { "type", "addRules" }, { "rules", que.Values.ToArray() }, { "behavior", "allow" }, { "destination", donde.Key } });
             }
             string t = Visible(string.Join("\n", lineas));
-            return lineas.Count == 0 || lineas.Count > 2 || t.Length > 140 ? null : t;
+            if (lineas.Count == 0 || lineas.Count > 2 || t.Length > 140) return;
+            p.Regla = t; p.Reglas = reglas;
         }
 
-        static string Que(string h, string c, string servidor)
+        static string Que(string h, string c, string mia, string servidor)
         {
             c = Regex.Replace(c.Trim(), @":\*$", " *");
-            bool todo = Regex.IsMatch(c, @"^[\s*/]*$");
             if (c.Contains("\n")) return null;
-            if (h == "Bash" || h == "PowerShell" || h == "Monitor")
-                return todo || Regex.IsMatch(c, @"(^|[^\w-])(rm|rmdir|rd|del|erase|ri|unlink|shred|remove-item)($|[^\w-])", RegexOptions.IgnoreCase) ? null : c;
-            if (h == "Edit" || h == "Write" || h == "MultiEdit" || h == "NotebookEdit") return todo ? null : (h == "Write" ? "escribir " : "editar ") + c;
-            if (h == "Read") return todo ? null : "leer " + c;
-            if (h == "WebSearch") return "buscar en internet";
-            if (h == "WebFetch") return todo ? "abrir cualquier web" : "abrir " + Regex.Replace(c, "^domain:", "");
-            if (h.StartsWith("mcp__")) return Palabras.Conector(h, servidor) + (todo ? "" : " " + c);
-            return h == "" ? null : "usar " + h + (todo ? "" : " " + c);
+            if (h == "Bash" || h == "PowerShell" || h == "Monitor") return OrdenSegura(c) ? c : null;
+            if (h == "Edit" || h == "Write" || h == "MultiEdit" || h == "NotebookEdit") return Amplio(c) ? null : (h == "Write" ? "escribir " : "editar ") + c;
+            if (h == "Read") return Amplio(c) ? null : "leer " + c;
+            if (h == "WebSearch") return c == "" ? "buscar en internet" : null;
+            var web = Regex.Match(c, @"^domain:((\*\.)?[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+)$");
+            if (h == "WebFetch") return web.Success ? "abrir " + web.Groups[1].Value : null;
+            return h.StartsWith("mcp__") && h == mia && c == "" && Palabras.SoloLee(h) ? Palabras.Conector(h, servidor) : null;
+        }
+
+        // Una orden exacta vale si no borra, no fuerza nada y no ejecuta lo que le llegue de fuera. Con asterisco, solo las
+        // corrientes de esta lista: de las demás no se puede saber qué harían con cualquier cosa detrás.
+        const string Peligro = @"(^|[^\w-])(rm|rmdir|rd|del|erase|ri|unlink|shred|remove-item|clear-content|clean|prune|purge|truncate|drop|destroy|uninstall|mkfs|format|dd|iex|invoke-expression|eval|sudo|reset|delete)($|[^\w-])|(^|\s)--?(delete|remove|force|hard|exec|execdir|recurse)\b|\bpush\b.*\s(-\w*[fd]|[+:]\S)|\bgit\s+(restore|checkout\s+(--|\.)|branch\s+-\w*d)|[$<]\(\s*(curl|wget|irm|iwr)\b|\|\s*(\S*[\\/])?(sh|bash|zsh|dash|cmd|powershell|pwsh|python3?|node)(\.exe)?\b|\brobocopy\b|\brsync\b";
+        const string Corriente = @"^(git (status|log|diff|show|add|commit|fetch|pull|blame)|(npm|pnpm|yarn) (test|ci|ls|view|outdated|run [\w:.-]+)|npx (tsc|eslint|prettier|vitest|jest)|(python3? -m )?pytest|dotnet (build|test|restore)|cargo (build|test|check|clippy|fmt)|go (build|test|vet)|tsc|eslint|prettier|vitest|jest|ruff|mypy|ls|dir|cat|type|head|tail|wc|grep|rg|echo|pwd|which|where|tree|stat|file|du|df|Get-ChildItem|Get-Content|Get-Item|Select-String|Test-Path)( [\w@:./\\=-]+)* \*$";
+        static bool OrdenSegura(string c)
+        {
+            if (Regex.IsMatch(c, @"^[\s*/]*$") || Regex.IsMatch(c, Peligro, RegexOptions.IgnoreCase)) return false;
+            return !c.Contains("*") || Regex.IsMatch(c, Corriente, RegexOptions.IgnoreCase);
+        }
+
+        // Todo el disco, la carpeta del usuario o el proyecto entero, por ejemplo. Un archivo, una carpeta concreta o un tipo de archivo, no.
+        static bool Amplio(string c)
+        {
+            string t = c.Replace('\\', '/');
+            var fijos = t.Split('/').TakeWhile(x => !x.Contains("*")).Where(x => x != "" && x != ".").ToList();
+            // Tampoco los ajustes y claves de estos programas: con ellos se podría dar otros permisos
+            if (fijos.Contains("..") || fijos.Any(x => Regex.IsMatch(x, @"^\.(claude|codex|valletokens|ssh|git|aws|gnupg)", RegexOptions.IgnoreCase))) return true;
+            if (!t.Contains("*")) return fijos.Count == 0 || fijos.Count == 1 && Regex.IsMatch(fijos[0], "^(~|[A-Za-z]:)$");
+            if (t.StartsWith("~")) return fijos.Count < 2;
+            if (t.StartsWith("//") || Regex.IsMatch(t, "^/?[A-Za-z]:")) return fijos.Count < 4;
+            return fijos.Count == 0 && !Regex.IsMatch(t, @"\*\.\w+$");
         }
 
         // Caracteres invisibles que podrían disfrazar un comando: se enseñan en vez de esconderse.

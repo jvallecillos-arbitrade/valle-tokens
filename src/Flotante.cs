@@ -95,7 +95,7 @@ namespace ValleTokens
 
     // Lo que cada burbuja cuenta a las demás, en píxeles
     class Puesta { public IntPtr H; public long Orden, Elegida; public int Alto, Justo, Minimo; }
-    // Ocultas: cuántas no caben ni plegadas; solo lo lleva la última que se ve
+    // Ocultas: cuántas no caben ni plegadas; solo lo lleva la última petición que se ve
     class Sitio { public int Y, Ocultas; public double Alto; public bool Entera, Visible; }
 
     // Por orden de llegada, de arriba abajo. Se ven enteras las que quepan, empezando por la elegida y luego por las más
@@ -106,15 +106,18 @@ namespace ValleTokens
         {
             var orden = todas.OrderBy(b => b.Orden).ThenBy(b => b.H.ToInt64()).ToList();
             if (orden.Count == 0) return new Dictionary<IntPtr, Sitio>();
-            // La primera que se abre tiene que caber siempre, aunque para eso haya que esconder alguna plegada
+            // Fijas: la primera que se abre y los avisos de sesión terminada, que van en una sola ventana. Las demás, por orden
+            // de llegada mientras quepan plegadas.
             var primera = orden.OrderByDescending(b => b.Elegida).First();
+            var fijas = orden.Where(b => b == primera || b.Orden == long.MaxValue).ToList();
             int caben = orden.Count + 1;
             List<Puesta> vistas;
             do
             {
                 caben--;
-                vistas = orden.Take(caben).ToList();
-                if (!vistas.Contains(primera)) vistas[caben - 1] = primera;
+                if (caben < fijas.Count) fijas = new List<Puesta> { primera };
+                var otras = orden.Except(fijas).Take(caben - fijas.Count).ToList();
+                vistas = orden.Where(b => fijas.Contains(b) || otras.Contains(b)).ToList();
             } while (caben > 1 && vistas.Sum(b => b.Minimo) + sep * (caben - 1) + Math.Max(0, primera.Justo - primera.Minimo) > hueco);
             int libre = hueco - vistas.Sum(b => b.Minimo) - sep * (caben - 1);
             var alto = vistas.ToDictionary(b => b.H, b => b.Minimo);
@@ -132,8 +135,10 @@ namespace ValleTokens
                 r[b.H] = new Sitio { Y = y, Alto = alto[b.H], Entera = enteras.Contains(b.H), Visible = true };
                 y += alto[b.H] + sep;
             }
-            foreach (var b in orden.Except(vistas).ToList()) r[b.H] = new Sitio { Y = r[vistas[caben - 1].H].Y, Alto = b.Minimo };
-            r[vistas[caben - 1].H].Ocultas = orden.Count - caben;
+            // Cuántas faltan lo dice la última petición que se ve, no la ventana de los avisos
+            var ultima = vistas.LastOrDefault(b => b.Orden != long.MaxValue) ?? vistas[caben - 1];
+            foreach (var b in orden.Except(vistas).ToList()) r[b.H] = new Sitio { Y = r[ultima.H].Y, Alto = b.Minimo };
+            r[ultima.H].Ocultas = orden.Count - caben;
             return r;
         }
     }
@@ -217,23 +222,26 @@ namespace ValleTokens
             System.IO.File.AppendAllText(System.IO.Path.Combine(Permisos.Prueba, "abierto.txt"), que.FileName + " " + que.Arguments + "\r\n");
         }
 
-        // Un enlace a la sesión, si lo hay; si no, la aplicación sin más
-        public static void Abrir(string enlace, string aumid)
+        // Un enlace a la sesión, si lo hay; si no, la aplicación sin más. false si no se ha podido abrir nada.
+        public static bool Abrir(string enlace, string aumid)
         {
             AllowSetForegroundWindow(-1);
             try
             {
-                if (enlace != null) { Lanzar(new ProcessStartInfo(enlace)); return; }
+                if (enlace != null) { Lanzar(new ProcessStartInfo(enlace)); return true; }
             }
-            catch (Exception e) { Registro.Anotar("abrir", "", "error", e.Message); }
-            try { Lanzar(new ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + aumid) { UseShellExecute = false }); }
-            catch (Exception e) { Registro.Anotar("abrir", "", "error", e.Message); }
+            catch (Exception e) { Registro.Anotar("abrir", "", "error", e.GetType().Name); }
+            if (aumid == null) return false;
+            try { Lanzar(new ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + aumid) { UseShellExecute = false }); return true; }
+            catch (Exception e) { Registro.Anotar("abrir", "", "error", e.GetType().Name); return false; }
         }
 
-        public static void TraerDelante(IntPtr h)
+        public static bool TraerDelante(IntPtr h)
         {
+            if (!IsWindow(h)) return false;
             if (IsIconic(h)) ShowWindow(h, 9);
             Native.SetForegroundWindow(h);
+            return true;
         }
 
         public static bool Existe(IntPtr h) { return IsWindow(h); }
