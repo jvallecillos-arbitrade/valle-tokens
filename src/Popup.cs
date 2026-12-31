@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Globalization;
-using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace ValleTokens
 {
@@ -13,476 +15,385 @@ namespace ValleTokens
     {
         public ServiceState Claude, Codex;
         public TokenTotals Tokens;
+        public Dictionary<string, Reinicio> Resets;    // null si no se han pedido
         public bool Busy;
     }
 
-    // Ventana que sale junto al reloj al pulsar el icono. Se dibuja a mano, en píxeles reales del monitor
-    // (la app es PerMonitorV2), así que se ve nítida con cualquier escala.
-    class Popup : Form
+    enum Pagina { Uso, Mas, Novedades }
+
+    // La ventana que sale junto al reloj al pulsar un icono. Ocupa todo el alto de la pantalla en transparente, con la
+    // tarjeta pegada al reloj: así puede crecer y encoger sin moverse. Lo transparente deja pasar los clics.
+    class Popup : Window
     {
-        public const int BaseWidth = 340;
         readonly TrayApp app;
-        float s = 1f;
-        readonly List<Hit> hits = new List<Hit>();
-        int hover = -1;
-        bool anchorBottom = true;
+        readonly Model model;
+        readonly StackPanel cuerpo = new StackPanel();
+        readonly ScrollViewer marco = new ScrollViewer();
+        readonly Border arriba = new Border();
+        readonly FrameworkElement tarjeta;
+        Pagina pagina;
+        string pintado = "", buscar = "Buscar actualizaciones";
+        Updater.Info encontrada;
         public DateTime LastHidden = DateTime.MinValue;
 
-        public class Hit { public Rectangle R; public Action A; }
-
-        public Popup(TrayApp app)
+        public Popup(TrayApp app, Model model)
         {
-            this.app = app;
-            FormBorderStyle = FormBorderStyle.None;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.Manual;
-            TopMost = true;
-            BackColor = Look.Bg;
-            DoubleBuffered = true;
-            KeyPreview = true;
-            Text = "ValleTokens";
-            Size = new Size(BaseWidth, 300);
-        }
-
-        protected override CreateParams CreateParams
-        {
-            get
+            this.app = app; this.model = model;
+            Title = "ValleTokens";
+            Lista.Vestir(this);
+            var todo = new DockPanel();
+            DockPanel.SetDock(arriba, Dock.Top);
+            marco.Content = cuerpo;
+            Lista.BarraAlMargen(marco, cuerpo);
+            todo.Children.Add(arriba); todo.Children.Add(marco);
+            tarjeta = Lista.Tarjeta(todo);
+            tarjeta.VerticalAlignment = VerticalAlignment.Bottom; tarjeta.HorizontalAlignment = HorizontalAlignment.Left;
+            Content = tarjeta;
+            Deactivated += (s, e) => HideNow();
+            KeyDown += (s, e) =>
             {
-                var cp = base.CreateParams;
-                cp.ClassStyle |= 0x20000;   // CS_DROPSHADOW
-                cp.ExStyle |= 0x80;         // WS_EX_TOOLWINDOW: ni barra de tareas ni Alt+Tab
-                return cp;
-            }
+                if (e.Key == Key.F5) app.RefreshNow();
+                else if (e.Key == Key.Escape && pagina != Pagina.Uso) Ir(pagina == Pagina.Novedades ? Pagina.Mas : Pagina.Uso, -1);
+                else if (e.Key == Key.Escape) HideNow();
+            };
+            // Las novedades son para leer: con las flechas se baja de tres en tres líneas
+            PreviewKeyDown += (s, e) =>
+            {
+                if (pagina != Pagina.Novedades || (e.Key != Key.Down && e.Key != Key.Up)) return;
+                marco.ScrollToVerticalOffset(marco.VerticalOffset + (e.Key == Key.Down ? 57 : -57));
+                e.Handled = true;
+            };
         }
 
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Native.RoundCorners(Handle, Look.Border);
-        }
-
-        protected override void OnDeactivate(EventArgs e)
-        {
-            base.OnDeactivate(e);
-            HideNow();
-        }
+        // Alt+F4 la esconde, como Esc: la misma ventana sirve mientras dure el icono
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e) { e.Cancel = true; HideNow(); }
 
         public void HideNow()
         {
-            if (!Visible) return;
+            if (!IsVisible) return;
             Hide();
             LastHidden = DateTime.Now;
         }
 
-        protected override void OnKeyDown(KeyEventArgs e)
+        // Crea la ventana sin enseñarla, para que la primera vez salga al momento
+        public void Preparar()
         {
-            base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Escape) HideNow();
-            else if (e.KeyCode == Keys.F5) app.RefreshNow(true);
+            new WindowInteropHelper(this).EnsureHandle();
+            System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(this);
+            Pintar();
         }
 
-        // la coloca encima del reloj del monitor donde está el ratón
-        public void ShowNear(Point cursor)
+        // La coloca encima del reloj del monitor donde está el ratón
+        public void ShowNear(System.Drawing.Point cursor, Pagina p)
         {
-            var scr = Screen.FromPoint(cursor);
-            s = Native.DpiAt(cursor) / 96f;
-            int w = (int)Math.Round(BaseWidth * s);
-            int h = Measure(w);
+            Tema.Seguir();
+            pagina = p; pintado = "";
+            Pintar();
+            marco.ScrollToTop();
+            var scr = System.Windows.Forms.Screen.FromPoint(cursor);
             var wa = scr.WorkingArea;
-            var b = scr.Bounds;
-            int m = (int)Math.Round(12 * s);
-            int x, y;
-            if (wa.Bottom < b.Bottom) { y = wa.Bottom - h - m; anchorBottom = true; }          // barra abajo
-            else if (wa.Top > b.Top) { y = wa.Top + m; anchorBottom = false; }                 // barra arriba
-            else { y = Math.Min(Math.Max(cursor.Y - h / 2, wa.Top + m), wa.Bottom - h - m); anchorBottom = false; }
-            if (wa.Right < b.Right) x = wa.Right - w - m;                                     // barra a la derecha
-            else if (wa.Left > b.Left) x = wa.Left + m;                                       // barra a la izquierda
-            else x = Math.Min(Math.Max(cursor.X - w / 2, wa.Left + m), wa.Right - w - m);
-            Bounds = new Rectangle(x, y, w, h);
+            double s = Native.DpiAt(cursor) / 96.0;
+            const int hueco = 12;
+            bool barraArriba = wa.Top > scr.Bounds.Top;
+            tarjeta.VerticalAlignment = barraArriba ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+            tarjeta.Margin = new Thickness(Lista.Sombra.Left, hueco, Lista.Sombra.Left, hueco);
+            tarjeta.MaxHeight = wa.Height / s - 2 * hueco;
+            int ancho = (int)Math.Round(Lista.Ancho * s), m = (int)Math.Round(hueco * s), borde = (int)Math.Round(Lista.Sombra.Left * s);
+            int x = Math.Min(Math.Max(cursor.X - ancho / 2, wa.Left + m), wa.Right - ancho - m);
+            x = AlLado(x, ancho, m, borde, wa);
+            var h = new WindowInteropHelper(this).Handle;
+            Win.Colocar(h, x - borde, wa.Top, ancho + 2 * borde, wa.Height);
             Show();
+            Win.Colocar(h, x - borde, wa.Top, ancho + 2 * borde, wa.Height);   // al cambiar de monitor, Windows la reescala
             Activate();
-            Native.SetForegroundWindow(Handle);
-        }
-
-        int Measure(int w)
-        {
-            using (var bmp = new Bitmap(1, 1))
-            using (var g = Graphics.FromImage(bmp))
-                return Look.Render(g, app.Model, w, s, null, -1, null, null);
-        }
-
-        // los datos han cambiado
-        public void Redraw()
-        {
-            if (!Visible) return;
-            int h = Measure(Width);
-            if (h != Height)
+            Native.SetForegroundWindow(h);
+            Lista.Entrar(tarjeta, 0, barraArriba ? -12 : 12, 200);
+            // Si sale una burbuja con la ventana abierta, se aparta
+            if (aparta != null) aparta.Stop();
+            aparta = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            aparta.Tick += (o, e) =>
             {
-                int bottom = Bottom;
-                Height = h;
-                if (anchorBottom) Top = bottom - h;
-            }
-            Invalidate();
+                if (!IsVisible) { ((System.Windows.Threading.DispatcherTimer)o).Stop(); return; }
+                int otra = AlLado(x, ancho, m, borde, wa);
+                if (otra == x) return;
+                x = otra;
+                Win.Colocar(h, x - borde, wa.Top, ancho + 2 * borde, wa.Height);
+            };
+            aparta.Start();
+        }
+        System.Windows.Threading.DispatcherTimer aparta;
+
+        // Las burbujas van siempre por encima: si llegan a la altura de la tarjeta, la ventana va a su lado
+        int AlLado(int x, int ancho, int m, int borde, System.Drawing.Rectangle wa)
+        {
+            tarjeta.UpdateLayout();
+            double s = (double)ancho / Lista.Ancho;
+            int alto = (int)(tarjeta.ActualHeight * s) + m, desde = tarjeta.VerticalAlignment == VerticalAlignment.Top ? wa.Top : wa.Bottom - alto;
+            var b = Win.Burbujas().Select(z => Win.Rect(z.H)).Where(z => z.Right - borde > x && z.Left + borde < x + ancho && z.Top < desde + alto && z.Bottom - borde > desde).ToList();
+            return b.Count == 0 ? x : Math.Max(wa.Left + m, Math.Min(x, b.Min(z => z.Left) + borde - ancho - m));
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        // Los datos han cambiado
+        public void Redraw() { if (IsVisible) Pintar(); }
+
+        void Ir(Pagina p, int lado)
         {
-            hits.Clear();
-            Look.Render(e.Graphics, app.Model, ClientSize.Width, s, hits, hover, () => app.RefreshNow(true), () => app.ShowMenu(this));
+            var antes = pagina;
+            pagina = p; pintado = "";
+            Pintar();
+            marco.ScrollToTop();
+            // Al entrar, el teclado queda en «Volver»; al volver, en la fila por la que se entró
+            Enfocar(lado > 0 ? "Volver" : antes == Pagina.Novedades ? "Novedades, " + Log.Version : "Más");
+            Lista.Entrar(cuerpo, 24 * lado, 0, 200);
         }
 
-        protected override void OnMouseMove(MouseEventArgs e)
+        // Solo se rehace si hay algo distinto que enseñar: así no se pierde dónde estaba el ratón o el teclado
+        void Pintar()
         {
-            base.OnMouseMove(e);
-            int h = -1;
-            for (int i = 0; i < hits.Count; i++) if (hits[i].R.Contains(e.Location)) { h = i; break; }
-            Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
-            if (h != hover) { hover = h; Invalidate(); }
+            string firma = pagina + "|" + Firma();
+            if (firma == pintado) return;
+            pintado = firma;
+            var con = IsKeyboardFocusWithin ? Keyboard.FocusedElement as DependencyObject : null;
+            string foco = con == null ? "" : AutomationProperties.GetName(con);
+            cuerpo.Children.Clear();
+            arriba.Child = pagina == Pagina.Uso ? null : Vuelta(pagina == Pagina.Mas ? "Más" : "Novedades", pagina == Pagina.Mas ? Pagina.Uso : Pagina.Mas);
+            foreach (var x in pagina == Pagina.Uso ? Uso() : pagina == Pagina.Mas ? Mas() : Novedades()) if (x != null) cuerpo.Children.Add(x);
+            if (foco != "") Enfocar(foco);
         }
 
-        protected override void OnMouseLeave(EventArgs e)
+        // Al rehacer la ventana, el teclado sigue donde estaba
+        void Enfocar(string nombre)
         {
-            base.OnMouseLeave(e);
-            if (hover != -1) { hover = -1; Invalidate(); }
+            tarjeta.UpdateLayout();
+            var x = Dentro(tarjeta).OfType<Control>().FirstOrDefault(z => z.Focusable && AutomationProperties.GetName(z) == nombre);
+            if (x != null) x.Focus();
         }
 
-        protected override void OnMouseClick(MouseEventArgs e)
+        static IEnumerable<DependencyObject> Dentro(DependencyObject de)
         {
-            base.OnMouseClick(e);
-            if (e.Button != MouseButtons.Left) return;
-            foreach (var h in hits)
-                if (h.R.Contains(e.Location) && h.A != null) { h.A(); return; }
-        }
-    }
-
-    // Dibujo de la ventana (también lo usan las pruebas para sacar capturas)
-    static class Look
-    {
-        public static readonly Color Bg = Color.FromArgb(32, 32, 32);
-        public static readonly Color Border = Color.FromArgb(64, 64, 64);
-        static readonly Color Fg = Color.FromArgb(242, 242, 242);
-        static readonly Color Dim = Color.FromArgb(158, 158, 158);
-        static readonly Color Track = Color.FromArgb(62, 62, 62);
-        static readonly Color Line = Color.FromArgb(52, 52, 52);
-        static readonly Color Bar = Color.FromArgb(230, 230, 230);
-        public static readonly Color Orange = Color.FromArgb(245, 166, 35);
-        public static readonly Color Red = Color.FromArgb(255, 99, 88);
-        static readonly Color HoverBg = Color.FromArgb(58, 58, 58);
-        static readonly CultureInfo Es = new CultureInfo("es-ES");
-
-        public static readonly Color Yellow = Color.FromArgb(242, 208, 75);
-
-        // Código de color según lo que QUEDA de un límite: 0 normal, 1 amarillo, 2 naranja, 3 rojo.
-        // Los umbrales (en % que queda) se pueden cambiar en config.txt: color.amarillo, color.naranja, color.rojo.
-        public static int LevelOf(double used)
-        {
-            if (used < 0) return 0;
-            double left = 100 - used;
-            if (left <= Settings.GetInt("color.rojo", 5)) return 3;
-            if (left <= Settings.GetInt("color.naranja", 10)) return 2;
-            if (left <= Settings.GetInt("color.amarillo", 20)) return 1;
-            return 0;
-        }
-
-        public static Color Level(double p)
-        {
-            switch (LevelOf(p)) { case 3: return Red; case 2: return Orange; case 1: return Yellow; default: return Bar; }
-        }
-
-        public static int Render(Graphics g, Model m, int width, float s, List<Popup.Hit> hits, int hover, Action refresh, Action menu)
-        {
-            Func<float, int> S = v => (int)Math.Round(v * s);
-            int P = S(18), x = P, w = width - 2 * P, y = S(16);
-            var flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
-            using (var fTitle = new Font("Segoe UI", 15.5f * s, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var fLabel = new Font("Segoe UI", 14f * s, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var fPct = new Font("Segoe UI", 14f * s, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var fSmall = new Font("Segoe UI", 12f * s, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var fLink = new Font("Segoe UI", 12.5f * s, FontStyle.Underline, GraphicsUnit.Pixel))
-            using (var fIcon = new Font(Native.IconFont, 14f * s, FontStyle.Regular, GraphicsUnit.Pixel))
+            for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(de); i++)
             {
-                var services = new[] { m.Claude ?? new ServiceState { Name = "Claude" }, m.Codex ?? new ServiceState { Name = "Codex" } };
-                for (int si = 0; si < services.Length; si++)
-                {
-                    var st = services[si];
-                    if (si > 0) y = Separator(g, x, w, y, s);
-                    TextRenderer.DrawText(g, st.Name, fTitle, new Point(x, y), Fg, flags);
-                    if (!string.IsNullOrEmpty(st.Plan))
-                        TextRenderer.DrawText(g, st.Plan, fSmall, new Rectangle(x, y + S(4), w, S(18)), Dim, flags | TextFormatFlags.Right);
-                    y += S(30);
-                    foreach (var l in st.Limits)
-                    {
-                        // «65 % gastado» a la derecha: el número en grande y la palabra en pequeño
-                        var c = Level(l.Percent);
-                        int usedW = TextRenderer.MeasureText(g, "gastado", fSmall, Size.Empty, flags).Width;
-                        TextRenderer.DrawText(g, "gastado", fSmall, new Rectangle(x, y + S(2), w, S(20)), Dim, flags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-                        int pctRight = w - usedW - S(5);
-                        int pctW = TextRenderer.MeasureText(g, Pct(l.Percent), fPct, Size.Empty, flags).Width;
-                        TextRenderer.DrawText(g, Pct(l.Percent), fPct, new Rectangle(x, y, pctRight, S(20)), LevelOf(l.Percent) > 0 ? c : Fg, flags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-                        TextRenderer.DrawText(g, l.Label, fLabel, new Rectangle(x, y, pctRight - pctW - S(8), S(20)), Fg, flags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-                        y += S(25);
-                        DrawBar(g, new Rectangle(x, y, w, Math.Max(3, S(6))), l.Percent, c);
-                        y += S(11);
-                        // debajo: cuándo se reinicia a la izquierda y lo que queda a la derecha
-                        string left = "Te queda el " + Pct(Math.Max(0, 100 - l.Percent));
-                        int leftW = TextRenderer.MeasureText(g, left, fSmall, Size.Empty, flags).Width;
-                        TextRenderer.DrawText(g, left, fSmall, new Rectangle(x, y, w, S(18)), Dim, flags | TextFormatFlags.Right);
-                        if (l.Resets != null)
-                            TextRenderer.DrawText(g, ResetText(l.Resets.Value, true), fSmall, new Rectangle(x, y, w - leftW - S(10), S(18)), Dim, flags | TextFormatFlags.EndEllipsis);
-                        y += S(18);
-                        y += S(12);
-                    }
-                    if (!string.IsNullOrEmpty(st.Error))
-                    {
-                        var sz = TextRenderer.MeasureText(g, st.Error, fSmall, new Size(w, 1000), flags | TextFormatFlags.WordBreak);
-                        TextRenderer.DrawText(g, st.Error, fSmall, new Rectangle(x, y, w, sz.Height), Dim, flags | TextFormatFlags.WordBreak);
-                        y += sz.Height + S(8);
-                        if (st.ActionLabel != null)
-                        {
-                            y = Button(g, st.ActionLabel, fLabel, x, y, s, hits, hover, st.Action);
-                            y += S(6);
-                        }
-                    }
-                    else if (st.Limits.Count == 0)
-                    {
-                        TextRenderer.DrawText(g, "Consultando…", fSmall, new Point(x, y), Dim, flags);
-                        y += S(22);
-                    }
-                }
-
-                if (m.Tokens != null && m.Tokens.Any)
-                {
-                    y = Separator(g, x, w, y, s);
-                    TextRenderer.DrawText(g, "Tokens de Claude Code hoy", fLabel, new Rectangle(x, y, w - S(80), S(20)), Fg, flags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-                    TextRenderer.DrawText(g, Tokens(m.Tokens.Today), fPct, new Rectangle(x, y, w, S(20)), Fg, flags | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-                    y += S(24);
-                    TextRenderer.DrawText(g, "Últimos 7 días: " + Tokens(m.Tokens.Week) + " · en este equipo", fSmall, new Rectangle(x, y, w, S(18)), Dim, flags | TextFormatFlags.EndEllipsis);
-                    y += S(20);
-                }
-
-                // pie: cuándo se actualizó, enlaces y botones
-                y = Separator(g, x, w, y, s);
-                foreach (var st in services)
-                {
-                    string t;
-                    if (st.Updated == DateTime.MinValue) t = st.Name + ": sin datos";
-                    else if (st.Source == "escritorio") t = st.Name + ": datos de la app de Claude, " + Ago(st.Updated);
-                    else t = st.Name + " actualizado " + Ago(st.Updated);
-                    TextRenderer.DrawText(g, t, fSmall, new Rectangle(x, y, w - S(70), S(18)), Dim, flags | TextFormatFlags.EndEllipsis);
-                    y += S(18);
-                }
-                // botones de actualizar y de menú, arriba a la derecha del pie
-                int ib = S(30), iy = y - S(36) - S(6);
-                var rRefresh = new Rectangle(x + w - 2 * ib - S(4), iy, ib, ib);
-                var rMenu = new Rectangle(x + w - ib, iy, ib, ib);
-                IconButton(g, m.Busy ? "" : "", fIcon, rRefresh, hits, hover, refresh);
-                IconButton(g, "", fIcon, rMenu, hits, hover, menu);
-
-                y += S(8);
-                int lx = x;
-                lx = Link(g, "Uso en claude.ai", fLink, lx, y, s, hits, hover, Opener(services[0].UsageUrl));
-                TextRenderer.DrawText(g, "·", fSmall, new Point(lx + S(8), y), Dim, flags);
-                Link(g, "Uso en ChatGPT", fLink, lx + S(20), y, s, hits, hover, Opener(services[1].UsageUrl));
-                y += S(20) + S(14);
+                var h = System.Windows.Media.VisualTreeHelper.GetChild(de, i);
+                yield return h;
+                foreach (var n in Dentro(h)) yield return n;
             }
-            return y;
         }
 
-        static Action Opener(string url)
+        string Firma()
         {
-            if (string.IsNullOrEmpty(url)) return null;
-            return () => { try { System.Diagnostics.Process.Start(url); } catch (Exception ex) { Log.Error("Abrir " + url, ex); } };
+            if (pagina == Pagina.Novedades) return buscar;
+            if (pagina == Pagina.Mas) return string.Join("|", De(Conexion.DePermisos), De(Conexion.DeTerminadas), Settings.GetBool("alerts", true), Tema.Oscuro, Reinicios.Activo, Installer.Autostart, model.Tokens == null ? "" : model.Tokens.Today + " " + model.Tokens.Week);
+            return string.Join("|", Servicios().Select(s => s.Error + s.ActionLabel + Edad(s) + string.Join(",", s.Limits.Select(l => l.Label + Math.Round(l.Percent) + Cuando(l))) + Extra(s)));
         }
 
-        static int Separator(Graphics g, int x, int w, int y, float s)
-        {
-            y += (int)Math.Round(4 * s);
-            using (var p = new Pen(Line, Math.Max(1f, s))) g.DrawLine(p, x, y, x + w, y);
-            return y + (int)Math.Round(16 * s);
-        }
+        static string De(string que) { var e = Conexion.Mirar(que); return e.Puesto + e.Nota; }
 
-        static void DrawBar(Graphics g, Rectangle r, double pct, Color c)
+        UIElement Vuelta(string titulo, Pagina a)
         {
-            var old = g.SmoothingMode;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var b = new SolidBrush(Track)) using (var path = Round(r, r.Height / 2f)) g.FillPath(b, path);
-            double f = Math.Max(0, Math.Min(1, pct / 100.0));
-            int fw = (int)Math.Round(r.Width * f);
-            if (fw > 0)
-            {
-                fw = Math.Max(fw, r.Height);
-                using (var b = new SolidBrush(c)) using (var path = Round(new Rectangle(r.X, r.Y, fw, r.Height), r.Height / 2f)) g.FillPath(b, path);
-            }
-            g.SmoothingMode = old;
-        }
-
-        public static GraphicsPath Round(RectangleF r, float rad)
-        {
-            var p = new GraphicsPath();
-            float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
-            if (d <= 0) { p.AddRectangle(r); return p; }
-            p.AddArc(r.X, r.Y, d, d, 180, 90);
-            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            p.CloseFigure();
+            var p = new DockPanel { Margin = new Thickness(2, 0, 4, 4) };
+            var b = new Button { Style = Lista.Estilo("Icono"), Content = Lista.Trazo("M12,5 L7,10 L12,15", 16, 2, "Tinta", 1), Margin = new Thickness(0, 0, 4, 0) };
+            b.Click += (s, e) => Ir(a, -1);
+            AutomationProperties.SetName(b, "Volver");
+            var t = Lista.Texto(titulo, Lista.Titulo, "Tinta", FontWeights.SemiBold);
+            t.VerticalAlignment = VerticalAlignment.Center;
+            p.Children.Add(b); p.Children.Add(t);
             return p;
         }
 
-        static int Link(Graphics g, string text, Font f, int x, int y, float s, List<Popup.Hit> hits, int hover, Action a)
+        // ---------- Uso ----------
+
+        ServiceState[] Servicios() { return new[] { model.Claude ?? new ServiceState { Name = "Claude" }, model.Codex ?? new ServiceState { Name = "Codex" } }; }
+
+        static string Cuando(Limit l) { return l.Resets.HasValue ? Look.ResetShort(l.Resets.Value) : ""; }
+
+        // Los datos son de ahora: solo se dice de cuándo son si no se han podido actualizar
+        static string Edad(ServiceState s)
         {
-            var sz = TextRenderer.MeasureText(g, text, f, Size.Empty, TextFormatFlags.NoPadding);
-            var r = new Rectangle(x, y, sz.Width, sz.Height);
-            bool hot = hits != null && hover == hits.Count;
-            TextRenderer.DrawText(g, text, f, r, hot ? Color.White : Color.FromArgb(214, 214, 214), TextFormatFlags.NoPadding);
-            if (hits != null) hits.Add(new Popup.Hit { R = r, A = a });
-            return x + sz.Width;
+            if (s.Limits.Count == 0 || s.Error == null && (DateTime.Now - s.Updated).TotalMinutes < Math.Max(10, 2 * Settings.GetInt("refresh.minutes", 5) + 1)) return "";
+            return Look.DataAge(s.Updated);
         }
 
-        static int Button(Graphics g, string text, Font f, int x, int y, float s, List<Popup.Hit> hits, int hover, Action a)
+        string Extra(ServiceState s)
         {
-            var sz = TextRenderer.MeasureText(g, text, f, Size.Empty, TextFormatFlags.NoPadding);
-            var r = new Rectangle(x, y, sz.Width + (int)Math.Round(28 * s), (int)Math.Round(32 * s));
-            bool hot = hits != null && hover == hits.Count;
-            var old = g.SmoothingMode;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var b = new SolidBrush(hot ? Color.White : Color.FromArgb(232, 232, 232)))
-            using (var p = Round(r, 6 * s)) g.FillPath(b, p);
-            g.SmoothingMode = old;
-            TextRenderer.DrawText(g, text, f, r, Color.FromArgb(24, 24, 24), TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            if (hits != null) hits.Add(new Popup.Hit { R = r, A = a });
-            return r.Bottom;
+            Reinicio r;
+            if (model.Resets == null || !model.Resets.TryGetValue(s.Name.ToLowerInvariant(), out r)) return "";
+            return r.Anunciado ? (r.Proximo.HasValue ? J.Cap(Look.Before(r.Proximo.Value)) : "Anunciado, sin hora") : r.Tarde ? "Anunciado, aún no ha llegado" : "";
         }
 
-        static void IconButton(Graphics g, string glyph, Font f, Rectangle r, List<Popup.Hit> hits, int hover, Action a)
+        IEnumerable<UIElement> Uso()
         {
-            bool hot = hits != null && hover == hits.Count;
-            if (hot)
+            bool primero = true;
+            foreach (var s in Servicios())
             {
-                var old = g.SmoothingMode;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (var b = new SolidBrush(HoverBg)) using (var p = Round(r, r.Height / 4f)) g.FillPath(b, p);
-                g.SmoothingMode = old;
+                yield return Lista.Rotulo(s.Name, Figuras.Crear(s.Name.ToLowerInvariant(), 1.25, 14, Gesto.Quieta, "Suave"), primero, s.Limits.Count > 0 ? "Te queda" : null);
+                primero = false;
+                var g = new List<UIElement>();
+                foreach (var l in s.Limits) g.Add(Limite(l));
+                string edad = Edad(s), extra = Extra(s);
+                if (edad != "") g.Add(new Border { Padding = new Thickness(12, 8, 12, 8), Child = Lista.Pila(s.Error == null || s.ActionLabel != null ? null : Lista.Pequeno(s.Error), Lista.Pequeno(edad)) });
+                if (s.ActionLabel != null)
+                {
+                    string error = s.Error ?? "";
+                    g.Add(Lista.Ir(s.ActionLabel + ". " + error, Lista.Linea(Lista.Pila(Lista.Normal(s.ActionLabel), error == "" ? null : Lista.Pequeno(error)), Lista.Salida()), s.Action ?? (() => { })));
+                }
+                else if (s.Limits.Count == 0) g.Add(Lista.Fila(Lista.Pequeno(s.Error ?? "Consultando…")));
+                if (extra != "")
+                    g.Add(Lista.Ir("Reinicio extra, " + extra + ", " + Reinicios.Credito, Lista.Linea(Lista.Pila(Lista.Normal("Reinicio extra"), Lista.Pequeno(extra), Lista.Pequeno(Reinicios.Credito)), Lista.Salida()), () => Abrir(Reinicios.Web)));
+                yield return new Grupo(g.ToArray());
             }
-            TextRenderer.DrawText(g, glyph, f, r, hot ? Color.White : Dim, TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            if (hits != null) hits.Add(new Popup.Hit { R = r, A = a });
+            yield return new Grupo(Lista.Ir("Más", (string)null, () => Ir(Pagina.Mas, 1))) { Margin = new Thickness(0, 8, 0, 0) };
         }
 
-        public static string Pct(double p) { return Math.Round(p).ToString("0", Es) + " %"; }
-
-        public static string Tokens(long v)
+        static UIElement Limite(Limit l)
         {
-            if (v >= 1000000000) return (v / 1e9).ToString("0.0#", Es) + " mil M";
-            if (v >= 1000000) return (v / 1e6).ToString(v >= 100000000 ? "0" : "0.0", Es) + " M";
-            if (v >= 1000) return (v / 1e3).ToString("0", Es) + " k";
-            return v.ToString(Es);
-        }
-
-        static readonly string[] Days = { "domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado" };
-        static readonly string[] Months = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
-
-        // versión corta para la ventana: «Se reinicia en 2 h 32 min (0:16)» o «Se reinicia el jueves, 10:00»
-        public static string ResetText(DateTime t, bool compact)
-        {
-            if (!compact) return ResetText(t);
-            var left = t - DateTime.Now;
-            if (left.TotalMinutes < 1) return "Se reinicia ahora";
-            if (left.TotalHours < 24)
+            int nivel = Look.LevelOf(l.Percent);
+            var n = Lista.Texto(Look.Pct(Look.Left(l.Percent)), Lista.Letra_, nivel == 3 ? "Mal" : nivel > 0 ? "Poco" : "Tinta", FontWeights.SemiBold);
+            n.MinWidth = 38; n.TextAlignment = TextAlignment.Right; n.VerticalAlignment = VerticalAlignment.Center;
+            string nombre = l.Label == "Sesión de 5 horas" ? "Sesión" : l.Label;
+            var t = Lista.Normal(nombre);
+            t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis;
+            var d = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(n, Dock.Right);
+            d.Children.Add(n);
+            if (l.Resets.HasValue)
             {
-                int h = (int)left.TotalHours, mi = (int)Math.Ceiling(left.TotalMinutes - h * 60);
-                if (mi == 60) { h++; mi = 0; }
-                return "Se reinicia en " + (h > 0 ? h + " h" + (mi > 0 ? " " + mi + " min" : "") : mi + " min") + " (" + t.ToString("H:mm", Es) + ")";
+                var c = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                var v = Lista.Valor(Cuando(l));
+                v.Margin = new Thickness(4, 0, 0, 0);
+                c.Children.Add(Lista.Vuelta()); c.Children.Add(v);
+                DockPanel.SetDock(c, Dock.Right);
+                d.Children.Add(c);
             }
-            int days = (int)(t.Date - DateTime.Now.Date).TotalDays;
-            string day = days == 1 ? "mañana" : days < 7 ? "el " + Days[(int)t.DayOfWeek] : "el " + t.Day + " " + Months[t.Month - 1];
-            return "Se reinicia " + day + ", " + t.ToString("H:mm", Es);
+            d.Children.Add(t);
+            string cuando = l.Resets.HasValue ? Look.ResetText(l.Resets.Value) : null;
+            return new Leida(nombre + ": te queda el " + Look.Pct(Look.Left(l.Percent)) + (cuando == null ? "" : ". " + cuando), Lista.Fila(d)) { ToolTip = cuando };
         }
 
-        public static string ResetText(DateTime t)
+        // ---------- Más ----------
+
+        IEnumerable<UIElement> Mas()
         {
-            var now = DateTime.Now;
-            string hm = t.ToString("H:mm", Es);
-            int days = (int)(t.Date - now.Date).TotalDays;
-            string day = days <= 0 ? "hoy" : days == 1 ? "mañana" : days < 7 ? "el " + Days[(int)t.DayOfWeek] : "el " + t.Day + " de " + Months[t.Month - 1];
-            var left = t - now;
-            string rel = "";
-            if (left.TotalMinutes < 1) rel = "";
-            else if (left.TotalHours < 24)
+            yield return Lista.Rotulo("Avisarme", null, true);
+            yield return new Grupo(
+                Burbujas("Permisos", Conexion.DePermisos), Burbujas("Sesiones terminadas", Conexion.DeTerminadas),
+                Ajuste("Queda poco", Settings.GetBool("alerts", true), si => Settings.Cambiar("alerts", si)),
+                Ajuste("Reinicios extra", Reinicios.Activo, si => app.ToggleResets(si)));
+            if (model.Tokens != null && model.Tokens.Any)
             {
-                int h = (int)left.TotalHours, mi = (int)Math.Ceiling(left.TotalMinutes - h * 60);
-                if (mi == 60) { h++; mi = 0; }
-                rel = " · en " + (h > 0 ? h + " h" + (mi > 0 ? " " + mi + " min" : "") : mi + " min");
+                yield return Lista.Rotulo("Tokens de Claude Code", null, false);
+                yield return new Grupo(Dato("Hoy", Look.Tokens(model.Tokens.Today)), Dato("7 días", Look.Tokens(model.Tokens.Week)));
             }
-            if (left.TotalMinutes < 1) return "Se reinicia ahora";
-            return "Se reinicia " + day + ", " + hm + rel;
+            yield return Lista.Rotulo("ValleTokens", null, false);
+            yield return new Grupo(
+                Ajuste("Modo oscuro", Tema.Oscuro, si => { Tema.Oscuro = si; return true; }),
+                Installer.IsInstalled ? Ajuste("Arrancar con Windows", Installer.Autostart, si => Installer.SetAutostart(si) && Settings.Cambiar("autostart", si)) : null,
+                Lista.Hacer("Probar los avisos", () => { HideNow(); app.Probar(); }),
+                Lista.Ir("Novedades", Log.Version, () => Ir(Pagina.Novedades, 1)));
+            yield return new Grupo(
+                Lista.Fuera("Uso en claude.ai", () => Abrir("https://claude.ai/settings/usage")),
+                Lista.Fuera("Uso en ChatGPT", () => Abrir("https://chatgpt.com/codex/settings/usage")),
+                Lista.Fuera("The Reset Index", () => Abrir(Reinicios.Web))) { Margin = new Thickness(0, 8, 0, 0) };
         }
 
-        public static string Ago(DateTime t)
+        UIElement Burbujas(string texto, string que)
         {
-            var d = DateTime.Now - t;
-            if (d.TotalMinutes < 1) return "ahora";
-            if (d.TotalMinutes < 60) return "hace " + (int)d.TotalMinutes + " min";
-            if (t.Date == DateTime.Now.Date) return "a las " + t.ToString("H:mm", Es);
-            if (d.TotalDays < 7) return "el " + Days[(int)t.DayOfWeek] + " a las " + t.ToString("H:mm", Es);
-            return "el " + t.Day + " de " + Months[t.Month - 1];
+            var e = Conexion.Mirar(que);
+            return Lista.Interruptor(texto, e.Nota, e.Puesto, si => { app.ToggleBubbles(que, si); Repintar(); });
         }
-    }
 
-    static class Native
-    {
-        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-        [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, int flags);
-        [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr mon, int type, out uint x, out uint y);
-        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
-        [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
-        [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
-
-        [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
-
-        public static int DpiAt(Point p)
+        UIElement Ajuste(string texto, bool puesto, Func<bool, bool> cambiar)
         {
-            try
+            return Lista.Interruptor(texto, null, puesto, si =>
             {
-                var mon = MonitorFromPoint(new POINT { X = p.X, Y = p.Y }, 2);
-                uint x, y;
-                if (GetDpiForMonitor(mon, 0, out x, out y) == 0 && x > 0) return (int)x;
-            }
-            catch { }
-            using (var g = Graphics.FromHwnd(IntPtr.Zero)) return (int)g.DpiX;
+                bool bien = false;
+                try { bien = cambiar(si); } catch (Exception ex) { Log.Error("Cambiar «" + texto + "»", ex); }
+                if (!bien) app.NoGuardado();
+                Repintar();
+            });
         }
 
-        // esquinas redondeadas y borde de Windows 11 (en Windows 10 no hace nada)
-        public static void RoundCorners(IntPtr h, Color border)
+        // Tras tocar un ajuste se vuelve a leer, cuando el interruptor ha acabado de moverse: si no se ha podido cambiar, lo dice
+        void Repintar()
         {
-            try
+            var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+            t.Tick += (s, e) => { t.Stop(); pintado = ""; Pintar(); };
+            t.Start();
+        }
+
+        static UIElement Dato(string nombre, string valor)
+        {
+            var v = Lista.Texto(valor, Lista.Letra_, "Tinta", FontWeights.SemiBold);
+            v.VerticalAlignment = VerticalAlignment.Center;
+            return new Leida(nombre + ": " + valor, Lista.Fila(Lista.Linea(Lista.Normal(nombre), v)));
+        }
+
+        void Abrir(string url)
+        {
+            HideNow();
+            try { Win.Lanzar(new System.Diagnostics.ProcessStartInfo(url)); } catch (Exception ex) { Log.Error("Abrir " + url, ex); }
+        }
+
+        // ---------- Novedades ----------
+
+        IEnumerable<UIElement> Novedades()
+        {
+            yield return new Grupo(Lista.Hacer(buscar, Buscar));
+            var v = Changelog.All[0];
+            yield return Lista.Rotulo(v.Version + " · " + v.Date, null, false);
+            yield return new Grupo(Parrafos(v.Title, v.Items), Lista.Fuera("Versiones anteriores", () => Abrir(Updater.Web)));
+            yield return Lista.Rotulo("Tus datos", null, false);
+            yield return new Grupo(
+                Parrafos(null, "Salen de las sesiones de Claude Code y de Codex de este equipo y se piden solo a Anthropic y a OpenAI."),
+                Lista.Fuera("Ver el registro", () => Abrir(Log.File_)));
+        }
+
+        // Texto para leer: sin separadores, que son de las filas que se pulsan
+        static UIElement Parrafos(string titulo, params string[] textos)
+        {
+            var p = new StackPanel { Margin = new Thickness(12, 10, 12, 12) };
+            if (titulo != null) p.Children.Add(Lista.Texto(titulo, Lista.Letra_, "Tinta", FontWeights.SemiBold));
+            foreach (var x in textos)
             {
-                int dark = 1; DwmSetWindowAttribute(h, 20, ref dark, 4);
-                int round = 2; DwmSetWindowAttribute(h, 33, ref round, 4);
-                int c = border.R | border.G << 8 | border.B << 16; DwmSetWindowAttribute(h, 34, ref c, 4);
+                var t = Lista.Normal(x);
+                if (p.Children.Count > 0) t.Margin = new Thickness(0, 8, 0, 0);
+                p.Children.Add(t);
             }
-            catch { }
+            return p;
         }
 
-        // ventanas normales de WinForms (Acerca de): con escala de sistema, que WinForms no sabe de PerMonitorV2
-        public static void WithSystemDpi(Action a)
+        void Buscar()
         {
-            IntPtr old = IntPtr.Zero;
-            try { old = SetThreadDpiAwarenessContext(new IntPtr(-2)); } catch { }
-            try { a(); }
-            finally { if (old != IntPtr.Zero) try { SetThreadDpiAwarenessContext(old); } catch { } }
-        }
-
-        static string iconFont;
-        public static string IconFont
-        {
-            get
+            if (encontrada != null) { HideNow(); app.InstallUpdate(encontrada); return; }
+            Dice("Buscando…");
+            Updater.CheckAsync(app.Hilo, (info, err) =>
             {
-                if (iconFont != null) return iconFont;
-                iconFont = "Segoe MDL2 Assets";
-                using (var fonts = new System.Drawing.Text.InstalledFontCollection())
-                    foreach (var f in fonts.Families) if (f.Name == "Segoe Fluent Icons") { iconFont = f.Name; break; }
-                return iconFont;
-            }
+                encontrada = info;
+                Dice(err != null ? "No se ha podido buscar" : info == null ? "Tienes la última versión" : "Instalar la " + info.Version);
+            });
+        }
+        void Dice(string s) { buscar = s; if (pagina == Pagina.Novedades) Pintar(); }
+
+        // ---------- para las pruebas: la tarjeta en una imagen, sin abrir la ventana ----------
+
+        public static System.Windows.Media.Imaging.BitmapSource Foto(Model m, Pagina p, double escala)
+        {
+            var v = new Popup(null, m) { pagina = p };
+            v.Pintar();
+            v.Content = null;
+            v.tarjeta.Margin = new Thickness(24);
+            return Foto(v.tarjeta, escala);
+        }
+
+        public static System.Windows.Media.Imaging.BitmapSource Foto(FrameworkElement x, double escala)
+        {
+            var g = new Grid();
+            g.Children.Add(x);
+            g.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            g.Arrange(new Rect(g.DesiredSize));
+            g.UpdateLayout();
+            var b = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(g.ActualWidth * escala), (int)Math.Ceiling(g.ActualHeight * escala), 96 * escala, 96 * escala, PixelFormats.Pbgra32);
+            b.Render(g);
+            return b;
         }
     }
 }

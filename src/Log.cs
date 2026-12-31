@@ -19,6 +19,7 @@ namespace ValleTokens
         {
             get
             {
+                if (!string.IsNullOrEmpty(Permisos.Prueba)) return Path.Combine(Permisos.Prueba, "datos");
                 string d = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 if (string.IsNullOrEmpty(d)) d = Environment.GetEnvironmentVariable("APPDATA");
                 if (string.IsNullOrEmpty(d)) d = Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE") ?? "", @"AppData\Roaming");
@@ -104,7 +105,17 @@ namespace ValleTokens
             return int.TryParse(Get(k, ""), out v) ? v : def;
         }
 
-        public static void Save()
+        // Cambia un sí o no y lo guarda. Si no se puede guardar, se queda como estaba y devuelve false.
+        public static bool Cambiar(string k, bool v)
+        {
+            string antes = Get(k, null);
+            SetBool(k, v);
+            if (Save()) return true;
+            if (antes == null) values.Remove(k); else values[k] = antes;
+            return false;
+        }
+
+        public static bool Save()
         {
             Load();
             try
@@ -116,8 +127,9 @@ namespace ValleTokens
                 File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
                 if (File.Exists(Path_)) File.Replace(tmp, Path_, null);
                 else File.Move(tmp, Path_);
+                return true;
             }
-            catch (Exception ex) { Log.Error("Guardar config.txt", ex); }
+            catch (Exception ex) { Log.Error("Guardar config.txt", ex); return false; }
         }
     }
 }
