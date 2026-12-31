@@ -23,6 +23,8 @@ namespace ValleTokens
         public bool Escritorio, Fallo;
         public long Ventana;            // la de la terminal o el editor, si no es la aplicación de escritorio
         public DateTime Cuando;         // UTC
+        public DateTime Desde;          // UTC: antes no se enseña, porque Claude espera algo que ha dejado en marcha
+        public string Sigue = "";       // qué es
         public string Nombre { get { return App == "codex" ? "Codex" : "Claude"; } }
         public string Clave { get { return Archivo + Cuando.Ticks + "/" + Ventana; } }
     }
@@ -52,10 +54,11 @@ namespace ValleTokens
             };
             if (app == "claude")
             {
-                if (!Hook.ConAlguien || SigueTrabajando(d)) return 0;
+                if (!Hook.ConAlguien || EnMarcha(d, DeAgentes).Any()) return 0;
                 string local = Environment.GetEnvironmentVariable("CLAUDE_CODE_HOST_SESSION_ID");
                 f.Escritorio = Environment.GetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop" && !string.IsNullOrEmpty(local);
                 if (f.Escritorio) f.Sesion = local;
+                Esperar(f, EnMarcha(d, DeTerminal).Where(t => !EsServidor(t)).ToList());
             }
             else
             {
@@ -70,7 +73,7 @@ namespace ValleTokens
             if (f.Titulo == "") f.Titulo = Path.GetFileName(Json.Texto(d, "cwd").Replace('/', '\\').TrimEnd('\\'));
             if (!f.Escritorio) f.Ventana = Padres.Ventana().ToInt64();
             Guardar(f);
-            Registro.Anotar(app, f.Sesion, f.Fallo ? "parada" : "terminada", "");
+            Registro.Anotar(app, f.Sesion, f.Fallo ? "parada" : f.Desde > DateTime.UtcNow ? "a la espera" : "terminada", "");
             return 0;
         }
 
@@ -86,11 +89,69 @@ namespace ValleTokens
             }
         }
 
-        // Claude para también mientras espera a sus agentes; al acabar ellos sigue solo, y entonces ya avisará.
-        static bool SigueTrabajando(Dic d)
+        // Claude para también cuando deja algo en marcha; al acabar eso sigue solo, y entonces ya avisará. Si son sus agentes,
+        // no se avisa. Si es algo lanzado en una terminal (otro Claude, unas pruebas), se espera, pero no para siempre: puede
+        // ser un servidor, que no acaba nunca. Los que se reconocen no cuentan.
+        const string DeAgentes = "^(subagent|workflow|teammate)$", DeTerminal = "^(shell|monitor|MCP task)$";
+        static readonly TimeSpan Espera = TimeSpan.FromMinutes(30);
+
+        static IEnumerable<Dic> EnMarcha(Dic d, string tipos)
         {
-            return Json.Lista(d, "background_tasks").Any(t => Regex.IsMatch(Json.Texto(t, "type"), "^(subagent|workflow|teammate)$") &&
+            return Json.Lista(d, "background_tasks").Where(t => Regex.IsMatch(Json.Texto(t, "type"), tipos) &&
                 !Regex.IsMatch(Json.Texto(t, "status"), "^(completed|failed|killed|stopped)$"));
+        }
+
+        static bool EsServidor(Dic t)
+        {
+            string orden = Json.Texto(t, "command");
+            // Otro Claude o Codex al que se le encarga algo acaba, aunque en el encargo se hable de servidores
+            if (Regex.IsMatch(orden, @"\b(claude|codex)(\.exe|\.cmd)?[""']?\s+(.*\s)?(-p|--print|exec)\b", RegexOptions.IgnoreCase | RegexOptions.Singleline)) return false;
+            return Regex.IsMatch(orden, @"\bhttp\.server\b|\bhttp-server\b|\blive-server\b|\bhttpd\b|\bnginx\b|\bnodemon\b|\buvicorn\b|\bgunicorn\b|\bngrok\b|" +
+                @"\bflask\s+run\b|\bphp\s+-S\b|\bmanage\.py\s+runserver\b|\b(next|astro|nuxt)\s+dev\b|\bvite(\s+(dev|serve|preview))?\s*($|[&;|>-])|\bdotnet\s+watch\b|" +
+                @"\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview|watch)(?![\w:-])|\bdocker[\s-]compose\s+up\b(?!.*\s-d\b)|\bemulator(\.exe)?[""']?\s+@|\s-avd\s|" +
+                @"\btail\s+([^|;&]*\s)?-\w*f\b|\s--watch\b|\b(server|servidor)[\w-]*\.(py|js|mjs|ts|ps1|cmd|bat|sh|exe)\b", RegexOptions.IgnoreCase);
+        }
+
+        // Si Claude acaba con una pregunta, o se ha parado por un error, hace falta ir ya
+        static void Esperar(Fin f, List<Dic> tareas)
+        {
+            DateTime ultima = UltimaEnEmpezar(f.Sesion, tareas.Select(t => Json.Texto(t, "id")).ToList());
+            if (tareas.Count == 0 || f.Fallo) return;
+            string que = Regex.Replace(Traductor.Visible(Json.Texto(tareas[0], "description")), @"\s+", " ").Trim();
+            if (que.Length > 45) que = que.Substring(0, 45).TrimEnd() + "…";
+            f.Sigue = (que == "" ? "algo que ha lanzado" : "«" + que + "»") + (tareas.Count > 1 ? " y " + (tareas.Count - 1) + " más" : "");
+            if (!f.Texto.EndsWith("?")) f.Desde = ultima + Espera;
+        }
+
+        // La espera cuenta desde que se vio cada cosa por primera vez; si no, con un servidor sin reconocer volvería a
+        // empezar en cada respuesta. Se guardan solo sus números, hasta que acaban.
+        static DateTime UltimaEnEmpezar(string sesion, List<string> tareas)
+        {
+            DateTime ahora = DateTime.UtcNow, ultima = DateTime.MinValue;
+            try
+            {
+                string ruta = Path.Combine(Carpeta, Regex.Replace(sesion, @"[^\w-]", "") + ".fondo");
+                if (tareas.Count == 0) { if (File.Exists(ruta)) File.Delete(ruta); return ahora; }
+                var antes = new Dictionary<string, DateTime>();
+                if (File.Exists(ruta))
+                    foreach (var l in File.ReadAllLines(ruta))
+                    {
+                        long t; int p = l.IndexOf(' ');
+                        if (p > 0 && long.TryParse(l.Substring(0, p), out t) && t > 0 && t <= ahora.Ticks) antes[l.Substring(p + 1)] = new DateTime(t, DateTimeKind.Utc);
+                    }
+                var lineas = new List<string>();
+                foreach (var id in tareas)
+                {
+                    DateTime t;
+                    if (!antes.TryGetValue(id, out t)) t = ahora;
+                    if (t > ultima) ultima = t;
+                    lineas.Add(t.Ticks + " " + id);
+                }
+                Directory.CreateDirectory(Carpeta);
+                File.WriteAllLines(ruta, lineas);
+                return ultima;
+            }
+            catch (Exception) { return ahora; }
         }
 
         static void Guardar(Fin f)
@@ -101,7 +162,8 @@ namespace ValleTokens
             {
                 { "app", f.App }, { "sesion", f.Sesion }, { "titulo", f.Titulo }, { "texto", f.Texto }, { "transcripcion", f.Transcripcion },
                 { "escritorio", f.Escritorio }, { "fallo", f.Fallo }, { "ventana", f.Ventana.ToString() }, { "cuando", f.Cuando.ToString("o") },
-                { "reinicio", f.Reinicio }, { "anuncio", f.Anuncio }, { "web", f.Web }
+                { "reinicio", f.Reinicio }, { "anuncio", f.Anuncio }, { "web", f.Web },
+                { "desde", f.Desde == DateTime.MinValue ? "" : f.Desde.ToString("o") }, { "sigue", f.Sigue }
             });
             File.WriteAllText(ruta + ".nuevo", texto, new UTF8Encoding(false));
             if (File.Exists(ruta)) File.Replace(ruta + ".nuevo", ruta, null); else File.Move(ruta + ".nuevo", ruta);
@@ -206,7 +268,7 @@ namespace ValleTokens
                 bool vieja = (DateTime.UtcNow - f.Cuando).TotalHours > 12;
                 string porque = vieja ? "caducada" : f.Reinicio || f.Sesion == DePrueba ? "" : Permisos.EnPausa("terminadas") ? "en pausa" :
                     EnSuPunto(f) && LaEstaViendo(f) ? "vista" : Retomada(f) ? "retomada" : "";
-                if (porque == "") { l.Add(f); continue; }
+                if (porque == "") { if (f.Desde <= DateTime.UtcNow) l.Add(f); continue; }
                 Quitar(f);
                 Registro.Anotar(f.App, f.Sesion, porque, "");
             }
@@ -219,12 +281,14 @@ namespace ValleTokens
             {
                 var d = J.Parse(File.ReadAllText(ruta));
                 long ventana = long.Parse(Json.Texto(d, "ventana"));
+                string desde = Json.Texto(d, "desde");
                 return new Fin
                 {
                     App = Json.Texto(d, "app"), Sesion = Json.Texto(d, "sesion"), Titulo = Json.Texto(d, "titulo"), Texto = Json.Texto(d, "texto"),
                     Transcripcion = Json.Texto(d, "transcripcion"), Escritorio = J.Bool(d, "escritorio"), Fallo = J.Bool(d, "fallo"),
                     Reinicio = J.Bool(d, "reinicio"), Anuncio = J.Bool(d, "anuncio"), Web = Reinicios.SoloWeb(Json.Texto(d, "web")),
                     Ventana = Win.Existe(new IntPtr(ventana)) ? ventana : 0, Archivo = ruta,
+                    Sigue = Json.Texto(d, "sigue"), Desde = desde == "" ? DateTime.MinValue : DateTime.Parse(desde, null, System.Globalization.DateTimeStyles.RoundtripKind),
                     Cuando = DateTime.Parse(Json.Texto(d, "cuando"), null, System.Globalization.DateTimeStyles.RoundtripKind)
                 };
             }
@@ -446,7 +510,8 @@ namespace ValleTokens
         FrameworkElement Fila(Fin f)
         {
             bool sitio = f.Escritorio || f.Ventana != 0 || f.Web != "";
-            string dice = f.Reinicio ? f.Texto : f.Fallo ? (f.Texto == "" ? "Se ha parado por un error." : "Se ha parado. " + f.Texto) : ("Ha terminado. " + f.Texto).Trim();
+            string dice = f.Reinicio ? f.Texto : f.Fallo ? (f.Texto == "" ? "Se ha parado por un error." : "Se ha parado. " + f.Texto) :
+                f.Sigue == "" ? ("Ha terminado. " + f.Texto).Trim() : f.Texto.EndsWith("?") ? f.Texto + " Sigue en marcha " + f.Sigue + "." : ("Sigue en marcha " + f.Sigue + ". " + f.Texto).Trim();
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
             g.ColumnDefinitions.Add(new ColumnDefinition());

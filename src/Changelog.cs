@@ -22,7 +22,7 @@ namespace ValleTokens
                     "Si hay varias se ven todas a la vez: las que no caben abiertas quedan plegadas, con el nombre de su sesión. Si un comando es largo, dice cuántas líneas faltan por ver.",
                     "«No volver a preguntar» solo sale para archivos y webs concretos, y dice exactamente qué deja de preguntar. Nunca para comandos.",
                     "Nunca decide sola: si algo falla, la aplicación pregunta en su ventana, como siempre. Si no entiende una petición entera, no deja permitirla: te lleva a la aplicación.",
-                    "Sesiones terminadas: un aviso con su título y cómo acaba la respuesta. Se queda hasta que entras en ella, y con un clic te lleva allí.",
+                    "Sesiones terminadas: un aviso con su título y cómo acaba la respuesta. Se queda hasta que entras en ella, y con un clic te lleva allí. Si Claude ha dejado algo trabajando, espera a que acabe.",
                     "Reinicios extra: avisa cuando Claude o Codex anuncian o hacen uno para todos. Datos de The Reset Index.",
                     "Permisos, sesiones terminadas y reinicios extra vienen desactivados y se activan en «Más». En Codex hay que confiar una vez en los dos primeros, en sus ajustes, en Hooks.",
                 }
