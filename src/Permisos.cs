@@ -646,14 +646,18 @@ namespace ValleTokens
             return h.StartsWith("mcp__") && h == mia && c == "" && Palabras.SoloLee(h) ? Palabras.Conector(h, servidor) : null;
         }
 
-        // Una orden exacta vale si no borra, no fuerza nada y no ejecuta lo que le llegue de fuera. Con asterisco, solo las
-        // corrientes de esta lista: de las demás no se puede saber qué harían con cualquier cosa detrás.
-        const string Peligro = @"(^|[^\w-])(rm|rmdir|rd|del|erase|ri|unlink|shred|remove-item|clear-content|clean|prune|purge|truncate|drop|destroy|uninstall|mkfs|format|dd|iex|invoke-expression|eval|sudo|reset|delete)($|[^\w-])|(^|\s)--?(delete|remove|force|hard|exec|execdir|recurse)\b|\bpush\b.*\s(-\w*[fd]|[+:]\S)|\bgit\s+(restore|checkout\s+(--|\.)|branch\s+-\w*d)|[$<]\(\s*(curl|wget|irm|iwr)\b|\|\s*(\S*[\\/])?(sh|bash|zsh|dash|cmd|powershell|pwsh|python3?|node)(\.exe)?\b|\brobocopy\b|\brsync\b";
-        const string Corriente = @"^(git (status|log|diff|show|add|commit|fetch|pull|blame)|(npm|pnpm|yarn) (test|ci|ls|view|outdated|run [\w:.-]+)|npx (tsc|eslint|prettier|vitest|jest)|(python3? -m )?pytest|dotnet (build|test|restore)|cargo (build|test|check|clippy|fmt)|go (build|test|vet)|tsc|eslint|prettier|vitest|jest|ruff|mypy|ls|dir|cat|type|head|tail|wc|grep|rg|echo|pwd|which|where|tree|stat|file|du|df|Get-ChildItem|Get-Content|Get-Item|Select-String|Test-Path)( [\w@:./\\=-]+)* \*$";
+        // Solo las corrientes de esta lista, enteras o con asterisco al final, y sin nada encadenado: de las demás (un programa
+        // suelto, publicar, enviar…) no se puede saber qué hacen. Y aun de estas, ninguna que borre, fuerce o publique.
+        const string Peligro = @"(^|[^\w-])(rm|rmdir|rd|del|erase|ri|unlink|shred|remove-item|clear-content|clean|prune|purge|truncate|drop|destroy|uninstall|deploy|publish|release|upload|mkfs|format|dd|iex|invoke-expression|eval|sudo|reset|delete)($|[^\w-])|(^|\s)--?(delete|remove|force|hard|exec|execdir|recurse)\b|\bpush\b.*\s(-\w*[fd]|[+:]\S)|\bgit\s+(restore|checkout\s+(--|\.)|branch\s+-\w*d)|[$<]\(\s*(curl|wget|irm|iwr)\b|\|\s*(\S*[\\/])?(sh|bash|zsh|dash|cmd|powershell|pwsh|python3?|node)(\.exe)?\b|\brobocopy\b|\brsync\b";
+        const string Corriente = @"^(git (status|log|diff|show|add|commit|fetch|pull|blame)|(npm|pnpm|yarn) (test|ci|ls|view|outdated|run (build|test|lint|dev|start|check|typecheck|type-check|preview|watch)(:[\w.]+)*)|npx (tsc|eslint|prettier|vitest|jest)|(python3? -m )?pytest|dotnet (build|test|restore)|cargo (build|test|check|clippy|fmt)|go (build|test|vet)|tsc|eslint|prettier|vitest|jest|ruff|mypy|ls|dir|cat|type|head|tail|wc|grep|rg|echo|pwd|which|where|tree|stat|file|du|df|Get-ChildItem|Get-Content|Get-Item|Select-String|Test-Path)( ([\w@:.,/\\=-]+|""[\w@:.,/\\=' -]*""|'[\w@:.,/\\= -]*'))*( \*)?$";
+        // Los ajustes y las claves de estos programas: con ellos se podría dar otros permisos
+        const string Claves = @"\.(claude|codex|valletokens|ssh|git|aws|gnupg)";
         static bool OrdenSegura(string c)
         {
-            if (Regex.IsMatch(c, @"^[\s*/]*$") || Regex.IsMatch(c, Peligro, RegexOptions.IgnoreCase)) return false;
-            return !c.Contains("*") || Regex.IsMatch(c, Corriente, RegexOptions.IgnoreCase);
+            if (!Regex.IsMatch(c, Corriente, RegexOptions.IgnoreCase) || Regex.IsMatch(c, Peligro, RegexOptions.IgnoreCase)) return false;
+            // enseñar archivos, sí; cualquier archivo del disco, no
+            return !Regex.IsMatch(c, @"(^|[\s\\/""'=])" + Claves, RegexOptions.IgnoreCase) &&
+                !Regex.IsMatch(c, @"^(cat|type|head|tail|grep|rg|Get-Content|Select-String)\b.*\*$", RegexOptions.IgnoreCase);
         }
 
         // Todo el disco, la carpeta del usuario o el proyecto entero, por ejemplo. Un archivo, una carpeta concreta o un tipo de archivo, no.
@@ -661,8 +665,7 @@ namespace ValleTokens
         {
             string t = c.Replace('\\', '/');
             var fijos = t.Split('/').TakeWhile(x => !x.Contains("*")).Where(x => x != "" && x != ".").ToList();
-            // Tampoco los ajustes y claves de estos programas: con ellos se podría dar otros permisos
-            if (fijos.Contains("..") || fijos.Any(x => Regex.IsMatch(x, @"^\.(claude|codex|valletokens|ssh|git|aws|gnupg)", RegexOptions.IgnoreCase))) return true;
+            if (fijos.Contains("..") || fijos.Any(x => Regex.IsMatch(x, "^" + Claves, RegexOptions.IgnoreCase))) return true;
             if (!t.Contains("*")) return fijos.Count == 0 || fijos.Count == 1 && Regex.IsMatch(fijos[0], "^(~|[A-Za-z]:)$");
             if (t.StartsWith("~")) return fijos.Count < 2;
             if (t.StartsWith("//") || Regex.IsMatch(t, "^/?[A-Za-z]:")) return fijos.Count < 4;

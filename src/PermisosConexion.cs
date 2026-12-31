@@ -111,7 +111,7 @@ namespace ValleTokens
             // al quitar, primero la pausa: aunque luego falle algo, deja de salir
             if (!si) Permisos.Pausar(que, true);
             // al poner, primero se comprueba que se puede en todas: o en las dos o en ninguna
-            else foreach (var a in apps) Preparar(a, que, true);
+            else foreach (var a in apps) Comprobar(a, que);
             bool nuevo = si && apps.Contains("codex") && !Tiene("codex", que);
             var mal = new List<string>();
             foreach (var a in apps)
@@ -123,6 +123,20 @@ namespace ValleTokens
             if (si) Permisos.Pausar(que, false);
             Log.Info("Burbujas: " + que + " " + (si ? "sí" : "no") + ".");
             return nuevo;
+        }
+
+        // Si otro programa lo tiene cogido un momento, se espera un poco
+        static void Comprobar(string app, string que)
+        {
+            for (int i = 0; ; i++)
+            {
+                try { Preparar(app, que, true); return; }
+                catch (Exception ex)
+                {
+                    if (!(ex is IOException) || i == 4) { Log.Error("Comprobar los ajustes de " + Nombre(app), ex); throw new InvalidOperationException(Motivo(app, ex)); }
+                }
+                System.Threading.Thread.Sleep(150);
+            }
         }
 
         static string Motivo(string app, Exception ex)
