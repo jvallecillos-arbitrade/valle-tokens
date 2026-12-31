@@ -13,6 +13,15 @@ namespace ValleTokens
         {
             new Entry
             {
+                Version = "1.1.1", Date = "31 de diciembre de 2026", Title = "Los tokens, al momento",
+                Items = new[]
+                {
+                    "Contar los tokens de Claude Code ya no hace trabajar al equipo cada 5 minutos: de cada conversación solo se lee lo que se ha añadido, no todo otra vez.",
+                    "Al arrancar, los límites salen enseguida, sin esperar a que se cuenten los tokens. Esa primera cuenta también es más rápida.",
+                }
+            },
+            new Entry
+            {
                 Version = "1.1.0", Date = "30 de diciembre de 2026", Title = "Diseño nuevo, permisos y avisos",
                 Items = new[]
                 {

@@ -243,9 +243,11 @@ namespace ValleTokens
             {
                 var c = Safe("Claude", ClaudeSource.Fetch);
                 var x = Safe("Codex", CodexSource.Fetch);
+                // los límites, en cuanto se saben: la primera cuenta de tokens puede tardar
+                try { Hilo.BeginInvoke(new Action(() => Apply(c, x))); } catch { }
                 TokenTotals t = null;
                 try { t = ClaudeTokens.Count(); } catch (Exception ex) { Log.Error("Contar los tokens de Claude Code", ex); }
-                try { Hilo.BeginInvoke(new Action(() => Apply(c, x, t))); } catch { }
+                try { Hilo.BeginInvoke(new Action(() => { if (t != null) Model.Tokens = t; Model.Busy = false; popup.Redraw(); })); } catch { }
             });
             th.IsBackground = true;
             th.Start();
@@ -275,12 +277,10 @@ namespace ValleTokens
             return now;
         }
 
-        void Apply(ServiceState c, ServiceState x, TokenTotals t)
+        void Apply(ServiceState c, ServiceState x)
         {
             Model.Claude = Merge(c, Model.Claude);
             Model.Codex = Merge(x, Model.Codex);
-            if (t != null) Model.Tokens = t;
-            Model.Busy = false;
             PintarIconos();
             popup.Redraw();
             Alerts();

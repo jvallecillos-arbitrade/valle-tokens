@@ -685,14 +685,21 @@ namespace ValleTokens
     }
 
     // Suma el «usage» de las respuestas guardadas en %USERPROFILE%\.claude\projects\**\*.jsonl (como ccusage).
-    // Cuenta entrada, salida, escritura y lectura de caché. Solo lee los archivos que han cambiado.
+    // Cuenta entrada, salida, escritura y lectura de caché. De los archivos que han cambiado, solo lee lo que se ha
+    // añadido: una conversación larga puede ocupar varios GB.
     static class ClaudeTokens
     {
         class Entry { public string Key; public DateTime Time; public long Tokens; }
-        class FileData { public long Len; public DateTime Mtime; public List<Entry> Entries; }
+        class FileData
+        {
+            public long Len; public DateTime Mtime;
+            public List<Entry> Entries = new List<Entry>();     // las de las líneas acabadas, hasta Pos
+            public Entry Ultima;                                // la de la última línea, si aún no acaba en salto: se vuelve a leer
+            public long Pos;
+            public byte[] Cola;                                 // lo que hay justo antes de Pos, para saber si el archivo es el mismo
+        }
 
         static readonly Dictionary<string, FileData> cache = new Dictionary<string, FileData>(StringComparer.OrdinalIgnoreCase);
-        static readonly Regex rxUsage = new Regex("\"usage\":\\{((?:[^{}]|\\{[^{}]*\\})*)\\}", RegexOptions.Compiled);
         static readonly Regex rxId = new Regex("\"id\":\"(msg_[^\"]+)\"", RegexOptions.Compiled);
         static readonly Regex rxReq = new Regex("\"requestId\":\"([^\"]+)\"", RegexOptions.Compiled);
         static readonly Regex rxTs = new Regex("\"timestamp\":\"([^\"]+)\"", RegexOptions.Compiled);
@@ -717,13 +724,16 @@ namespace ValleTokens
                 FileData fd;
                 if (!cache.TryGetValue(f, out fd) || fd.Len != fi.Length || fd.Mtime != fi.LastWriteTimeUtc)
                 {
-                    fd = Read(f);
-                    if (fd == null) continue;
-                    fd.Len = fi.Length;
-                    fd.Mtime = fi.LastWriteTimeUtc;
-                    cache[f] = fd;
+                    var nuevo = Read(f, fd);
+                    if (nuevo != null)
+                    {
+                        nuevo.Len = fi.Length;
+                        nuevo.Mtime = fi.LastWriteTimeUtc;
+                        cache[f] = fd = nuevo;
+                    }
+                    else if (fd == null) continue;      // si ahora no se puede leer, vale lo que ya se sabía
                 }
-                foreach (var e in fd.Entries)
+                foreach (var e in fd.Ultima == null ? fd.Entries : fd.Entries.Concat(new[] { fd.Ultima }))
                 {
                     if (e.Time < from || !seen.Add(e.Key)) continue;
                     t.Any = true;
@@ -752,41 +762,145 @@ namespace ValleTokens
             }
         }
 
-        static FileData Read(string f)
+        // antes: lo que se leyó la última vez, o null. Si el archivo solo ha crecido, se sigue desde ahí; si no, desde el principio.
+        static FileData Read(string f, FileData antes)
         {
-            var fd = new FileData { Entries = new List<Entry>() };
             try
             {
                 using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                using (var sr = new StreamReader(fs, Encoding.UTF8))
                 {
-                    string line;
-                    while ((line = sr.ReadLine()) != null)
+                    var fd = new FileData();
+                    if (antes != null && antes.Pos > 0 && fs.Length >= antes.Pos && AntesDe(fs, antes.Pos).SequenceEqual(antes.Cola))
                     {
-                        if (line.IndexOf("\"type\":\"assistant\"", StringComparison.Ordinal) < 0) continue;
-                        int ui = line.IndexOf("\"usage\":{", StringComparison.Ordinal);
-                        if (ui < 0) continue;
-                        // los totales van al principio del bloque «usage» (luego vienen detalles e «iterations»)
-                        string u = line.Substring(ui, Math.Min(1500, line.Length - ui));
-                        long sum = 0;
-                        foreach (var rx in rxFields)
-                        {
-                            var m = rx.Match(u);
-                            if (m.Success) sum += long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-                        }
-                        if (sum <= 0) continue;
-                        var mi = rxId.Match(line);
-                        var mt = rxTs.Match(line);
-                        if (!mi.Success || !mt.Success) continue;
-                        DateTime time;
-                        if (!DateTime.TryParse(mt.Groups[1].Value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out time)) continue;
-                        var mr = rxReq.Match(line);
-                        fd.Entries.Add(new Entry { Key = mi.Groups[1].Value + ":" + (mr.Success ? mr.Groups[1].Value : ""), Time = time.ToLocalTime(), Tokens = sum });
+                        fd.Pos = antes.Pos;
+                        fd.Entries.AddRange(antes.Entries);
                     }
+                    fs.Position = fd.Pos;
+                    var b = new byte[1 << 20];
+                    int n = 0, k;
+                    while ((k = fs.Read(b, n, b.Length - n)) > 0)
+                    {
+                        int mirar = n, desde = 0, fin;
+                        n += k;
+                        while ((fin = Array.IndexOf(b, (byte)'\n', mirar, n - mirar)) >= 0)
+                        {
+                            var e = Linea(b, desde, fin - desde);
+                            if (e != null) fd.Entries.Add(e);
+                            desde = mirar = fin + 1;
+                        }
+                        fd.Pos += desde;
+                        n -= desde;
+                        if (desde > 0) Buffer.BlockCopy(b, desde, b, 0, n);
+                        else if (n == b.Length) Array.Resize(ref b, b.Length * 2);      // una línea muy larga
+                    }
+                    fd.Ultima = Linea(b, 0, n);
+                    fd.Cola = AntesDe(fs, fd.Pos);
+                    return fd;
                 }
             }
             catch (Exception ex) { Log.Error("Leer " + Path.GetFileName(f), ex); return null; }
-            return fd;
+        }
+
+        static byte[] AntesDe(FileStream fs, long pos)
+        {
+            var b = new byte[Math.Min(512, pos)];
+            fs.Position = pos - b.Length;
+            int n = 0, k;
+            while (n < b.Length && (k = fs.Read(b, n, b.Length - n)) > 0) n += k;
+            return b;
+        }
+
+        // Casi todo lo que ocupan son resultados de herramientas: se descartan sin convertirlos en texto (Boyer-Moore-Horspool)
+        static readonly byte[] asistente = Encoding.ASCII.GetBytes("\"type\":\"assistant\"");
+        static readonly int[] saltos = Saltos(asistente);
+        static int[] Saltos(byte[] p)
+        {
+            var s = Enumerable.Repeat(p.Length, 256).ToArray();
+            for (int i = 0; i < p.Length - 1; i++) s[p[i]] = p.Length - 1 - i;
+            return s;
+        }
+        static bool EsRespuesta(byte[] b, int desde, int n)
+        {
+            var p = asistente;
+            int u = p.Length - 1;
+            for (int i = desde + u, fin = desde + n; i < fin; i += saltos[b[i]])
+            {
+                int j = 0;
+                while (j <= u && b[i - j] == p[u - j]) j++;
+                if (j > u) return true;
+            }
+            return false;
+        }
+
+        static Entry Linea(byte[] b, int desde, int n)
+        {
+            if (!EsRespuesta(b, desde, n)) return null;
+            string line = Encoding.UTF8.GetString(b, desde, n);
+            int ui = line.IndexOf("\"usage\":{", StringComparison.Ordinal);
+            if (ui < 0) return null;
+            // los totales van al principio del bloque «usage» (luego vienen detalles e «iterations»)
+            string u = line.Substring(ui, Math.Min(1500, line.Length - ui));
+            long sum = 0;
+            foreach (var rx in rxFields)
+            {
+                var m = rx.Match(u);
+                if (m.Success) sum += long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            }
+            if (sum <= 0) return null;
+            var mi = rxId.Match(line);
+            var mt = rxTs.Match(line);
+            if (!mi.Success || !mt.Success) return null;
+            DateTime time;
+            if (!DateTime.TryParse(mt.Groups[1].Value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out time)) return null;
+            var mr = rxReq.Match(line);
+            return new Entry { Key = mi.Groups[1].Value + ":" + (mr.Success ? mr.Groups[1].Value : ""), Time = time.ToLocalTime(), Tokens = sum };
+        }
+
+        // Para las pruebas: una conversación inventada que crece a trozos (cortados por cualquier sitio), se acorta y se reescribe.
+        // Leerla por partes tiene que dar lo mismo que leerla entera, y lo mismo que se ha escrito.
+        public static string Probar(string archivo)
+        {
+            var r = new Random(7);
+            int lecturas = 0, mal = 0;
+            Func<FileData, string> suma = d => string.Join("|", (d.Ultima == null ? d.Entries : d.Entries.Concat(new[] { d.Ultima })).Select(e => e.Key + " " + e.Time.Ticks + " " + e.Tokens));
+            for (int v = 0; v < 40; v++)
+            {
+                var todo = new MemoryStream();
+                long escrito = 0;
+                for (int i = r.Next(3, 50); i > 0; i--)
+                {
+                    int clase = r.Next(6), a = r.Next(1, 9999), b = r.Next(999999);
+                    string relleno = new string('ñ', clase > 3 && r.Next(8) == 0 ? 1200000 : r.Next(3000));
+                    if (clase < 3) escrito += a + b;
+                    var l = Encoding.UTF8.GetBytes((clase == 3 ? "" : clase > 3 ? "{\"type\":\"user\",\"x\":\"" + relleno + "\"}" :
+                        "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_" + i + "\",\"content\":\"" + relleno + "\",\"usage\":{\"input_tokens\":" + a + ",\"cache_read_input_tokens\":" + b +
+                        ",\"iterations\":[{\"input_tokens\":5}]}},\"requestId\":\"req_1\",\"timestamp\":\"2026-12-30T10:30:00.123Z\"}") + (r.Next(5) == 0 ? "\r\n" : "\n"));
+                    todo.Write(l, 0, l.Length);
+                }
+                var t = todo.ToArray();
+                int fin = r.Next(2) == 0 ? t.Length : t.Length - 1;     // la última línea, a veces sin salto
+                File.WriteAllBytes(archivo, new byte[0]);
+                FileData d = null;
+                for (int pos = 0; pos < fin; )
+                {
+                    int k = Math.Min(fin - pos, r.Next(1, r.Next(3) == 0 ? 40 : Math.Max(2, t.Length / 4)));
+                    using (var f = new FileStream(archivo, FileMode.Append)) f.Write(t, pos, k);
+                    pos += k;
+                    d = Read(archivo, d);
+                    lecturas++;
+                    if (suma(d) != suma(Read(archivo, null))) mal++;
+                }
+                if (d.Entries.Sum(e => e.Tokens) + (d.Ultima == null ? 0 : d.Ultima.Tokens) != escrito) mal++;
+                foreach (var otro in new[] { t.Take(t.Length / 2), Encoding.UTF8.GetBytes("{}\n").Concat(t) })
+                {
+                    File.WriteAllBytes(archivo, otro.ToArray());
+                    d = Read(archivo, d);
+                    lecturas++;
+                    if (suma(d) != suma(Read(archivo, null))) mal++;
+                }
+            }
+            File.Delete(archivo);
+            return lecturas + " lecturas por partes, " + (mal == 0 ? "todas bien" : mal + " MAL");
         }
     }
 }

@@ -17,8 +17,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCopyright("ValleTokens")]
 // sin esto, .NET usa el manejo antiguo de rutas y no admite las de más de 260 caracteres (\\?\)
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace ValleTokens
 {
@@ -133,6 +133,7 @@ namespace ValleTokens
             sw.Restart();
             ClaudeTokens.Count();
             sb.AppendLine("Tokens (con caché) en " + sw.ElapsedMilliseconds + " ms");
+            sb.AppendLine("Conversación que crece: " + ClaudeTokens.Probar(Path.Combine(dir, "conversacion.jsonl")));
             sb.AppendLine("Claude Code más nueva: " + (ClaudeSource.FindCli() ?? "(ninguna)"));
             foreach (var st in new[] { c, x }) Describe(sb, st);
             sb.AppendLine("Tokens: hoy " + t.Today + " (" + Look.Tokens(t.Today) + "), 7 días " + t.Week + " (" + Look.Tokens(t.Week) + ")");
