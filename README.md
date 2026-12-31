@@ -16,7 +16,7 @@ Con la **×** quitas la burbuja sin contestar: la pregunta sigue en Claude o en 
 
 Si hay varias, se ven todas: las que no caben abiertas quedan plegadas en una línea con el nombre de su sesión, y se abren al pulsarlas. Cuando un comando, un plan o un correo no se ve entero, la burbuja dice cuántas líneas faltan. «No volver a preguntar» dice qué deja de preguntar y dónde, y solo se ofrece para archivos y webs concretos: nunca para comandos, para enviar o publicar, ni para permisos sin límite. Si la burbuja no entiende una petición entera, no deja permitirla: te lleva a Claude o a Codex.
 
-Cuando una sesión termina, o se para por un error, sale un aviso con su título y cómo acaba su respuesta. Se queda hasta que entras en la sesión, le escribes algo o lo quitas. Si Claude tiene agentes trabajando, espera a que acaben. Con lo que lanza en segundo plano desde una terminal (otro Claude o unas pruebas, por ejemplo) espera media hora como mucho; si sigue, el aviso dice qué es. Los servidores no cuentan, porque no acaban nunca.
+Cuando una sesión termina, o se para por un error, sale un aviso con su título y cómo acaba su respuesta. Se queda hasta que entras en la sesión, le escribes algo o lo quitas. Avisa solo la sesión principal, no sus agentes ni los otros Claude que lance. Si Claude tiene agentes trabajando, espera a que acaben. Con lo que lanza en segundo plano desde una terminal (otro Claude o unas pruebas, por ejemplo) espera media hora como mucho; si sigue, el aviso dice qué es. Los servidores no cuentan, porque no acaban nunca.
 
 Cada burbuja lleva el bichito de Claude o el icono de Codex, animado, para saber de un vistazo quién te llama.
 

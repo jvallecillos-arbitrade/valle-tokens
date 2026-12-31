@@ -281,9 +281,38 @@ namespace ValleTokens
             get
             {
                 string origen = Environment.GetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT") ?? "";
-                return Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ATTENDED") != "0" && !origen.StartsWith("sdk-");
+                return Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ATTENDED") != "0" && !origen.StartsWith("sdk-") && !Lanzada(origen);
             }
         }
+
+        // Cuando una sesión lanza otro Claude, este hereda sus variables, y las versiones anteriores de Claude Code no las
+        // corrigen: se haría pasar por ella. Se ve en los programas: el suyo lleva -p, o por encima hay otro Claude Code
+        // antes de llegar a la aplicación. Si no se puede saber, es la principal: mejor un aviso de más que ninguno.
+        static bool Lanzada(string origen)
+        {
+            try
+            {
+                var mapa = Win.PadresDeProcesos();
+                var hijo = Process.GetCurrentProcess();
+                int id = hijo.Id, suyo;
+                int.TryParse(Environment.GetEnvironmentVariable("CLAUDE_PID"), out suyo);
+                bool visto = false;
+                while (mapa.TryGetValue(id, out id) && id > 4)
+                {
+                    var p = Process.GetProcessById(id);
+                    if (p.StartTime > hijo.StartTime) break;     // el de verdad ya no está y su número lo tiene otro
+                    hijo = p;
+                    if (id != suyo && !EsClaudeCode(Win.Programa(id))) continue;
+                    if (visto && origen == "claude-desktop" || Win.Orden(id).Any(a => a == "-p" || a == "--print")) return true;
+                    visto |= id == suyo || suyo == 0;
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        // La aplicación de escritorio también se llama claude.exe, pero no es «Claude Code»
+        static bool EsClaudeCode(string programa) { return programa != "" && FileVersionInfo.GetVersionInfo(programa).ProductName == "Claude Code"; }
 
         static string Salida(string app, Dic d, Peticion p, Respuesta r)
         {

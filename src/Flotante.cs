@@ -169,6 +169,9 @@ namespace ValleTokens
         [DllImport("kernel32", CharSet = CharSet.Unicode, EntryPoint = "Process32NextW")] static extern bool Process32Next(IntPtr s, ref PROCESSENTRY32 e);
         [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
         [DllImport("kernel32")] static extern IntPtr OpenProcess(int acceso, bool heredar, int id);
+        [DllImport("ntdll")] static extern int NtQueryInformationProcess(IntPtr p, int que, IntPtr donde, int n, out int usado);
+        [DllImport("shell32", CharSet = CharSet.Unicode)] static extern IntPtr CommandLineToArgvW(string linea, out int cuantos);
+        [DllImport("kernel32")] static extern IntPtr LocalFree(IntPtr p);
         [DllImport("kernel32", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")] static extern bool QueryFullProcessImageName(IntPtr p, int f, StringBuilder s, ref int n);
         [DllImport("user32")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
@@ -256,12 +259,40 @@ namespace ValleTokens
             titulo = t.ToString(); programa = "";
             int id;
             GetWindowThreadProcessId(h, out id);
+            programa = Programa(id);
+        }
+
+        // La ruta de un programa en marcha; vacía si no se puede saber
+        public static string Programa(int id)
+        {
             IntPtr p = OpenProcess(0x1000, false, id);
-            if (p == IntPtr.Zero) return;
+            if (p == IntPtr.Zero) return "";
             var r = new StringBuilder(1024);
             int n = r.Capacity;
-            if (QueryFullProcessImageName(p, 0, r, ref n)) programa = r.ToString();
+            bool ok = QueryFullProcessImageName(p, 0, r, ref n);
             CloseHandle(p);
+            return ok ? r.ToString() : "";
+        }
+
+        // La orden con la que se lanzó, en trozos; vacía si no se puede leer
+        public static string[] Orden(int id)
+        {
+            const int LineaDeOrdenes = 60;
+            IntPtr p = OpenProcess(0x1000, false, id), m = IntPtr.Zero, trozos = IntPtr.Zero;
+            if (p == IntPtr.Zero) return new string[0];
+            try
+            {
+                int n, cuantos;
+                NtQueryInformationProcess(p, LineaDeOrdenes, IntPtr.Zero, 0, out n);
+                if (n <= 2 * IntPtr.Size) return new string[0];
+                m = Marshal.AllocHGlobal(n);
+                if (NtQueryInformationProcess(p, LineaDeOrdenes, m, n, out n) != 0) return new string[0];
+                // Un UNICODE_STRING: lo que ocupa, en bytes, y dónde está el texto
+                string linea = Marshal.PtrToStringUni(Marshal.ReadIntPtr(m, IntPtr.Size), (ushort)Marshal.ReadInt16(m) / 2);
+                if (linea.Trim() == "" || (trozos = CommandLineToArgvW(linea, out cuantos)) == IntPtr.Zero) return new string[0];
+                return Enumerable.Range(0, cuantos).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(trozos, i * IntPtr.Size))).ToArray();
+            }
+            finally { CloseHandle(p); Marshal.FreeHGlobal(m); if (trozos != IntPtr.Zero) LocalFree(trozos); }
         }
 
         public static Dictionary<int, int> PadresDeProcesos()
