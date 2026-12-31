@@ -37,16 +37,35 @@ namespace ValleTokens
             return new Dic { { "type", "command" }, { "command", exe + " " + orden + " codex" }, { "timeout", espera } };
         }
 
-        // Es nuestro si lo que ejecuta es ValleTokens con una de sus dos órdenes, en la carpeta que sea. Que lo nombre no basta.
-        static bool EsMio(object hook)
+        // Es nuestro solo si es, campo por campo, uno de los que pone este programa, aunque sea otra copia suya. Ante la duda, no.
+        static bool EsMio(object hook, string app, string que)
         {
             var h = hook as Dic;
-            string orden = Json.Texto(h, "command");
-            var args = Json.Ver(h, "args") as IList;
-            const string Ordenes = "^/(permiso|terminada) (claude|codex)$";
-            if (args != null) return Regex.IsMatch(orden, @"^([a-z]:)?[^:""']*\\ValleTokens\.exe$", RegexOptions.IgnoreCase) && Regex.IsMatch(string.Join(" ", args.Cast<object>()), Ordenes);
-            var m = Regex.Match(orden, @"^(?:[\w:\\.\-]*\\ValleTokens\.exe|(?:& )?'(?:[^']|'')*\\ValleTokens\.exe'|(?:& )?""[^""]*\\ValleTokens\.exe"") (.+)$", RegexOptions.IgnoreCase);
-            return m.Success && Regex.IsMatch(m.Groups[1].Value, Ordenes);
+            if (h == null || Json.Texto(h, "type") != "command" || h.Keys.Any(k => k != "type" && k != "command" && k != "args" && k != "timeout")) return false;
+            string c = Json.Texto(h, "command"), orden = que == DePermisos ? Permisos.Orden : Terminadas.Orden;
+            if (app == "claude")
+            {
+                var args = Json.Ver(h, "args") as IList;
+                return args != null && args.Count == 2 && orden.Equals(args[0]) && app.Equals(args[1]) && EsRuta(c);
+            }
+            string fin = " " + orden + " codex";
+            if (h.ContainsKey("args") || !c.EndsWith(fin, StringComparison.Ordinal)) return false;
+            c = c.Substring(0, c.Length - fin.Length);
+            if (!c.StartsWith("& '") || !c.EndsWith("'") || c.Length < 5) return Regex.IsMatch(c, @"^[\w:\\.\-]+$") && EsRuta(c);
+            string dentro = c.Substring(3, c.Length - 4).Replace("''", "'");
+            return "& '" + dentro.Replace("'", "''") + "'" == c && EsRuta(dentro);
+        }
+
+        // La ruta completa de un ValleTokens.exe, y nada más: ni otro programa delante ni una ruta a medias
+        static bool EsRuta(string r)
+        {
+            if (string.Equals(r, Exe, StringComparison.OrdinalIgnoreCase)) return true;
+            try
+            {
+                return Regex.IsMatch(r, @"^[A-Za-z]:\\") && r.EndsWith(@"\ValleTokens.exe", StringComparison.OrdinalIgnoreCase) && Path.GetFullPath(r) == r &&
+                    !Regex.IsMatch(r, @"\.(exe|com|cmd|bat|ps1|vbs|js|py)\s", RegexOptions.IgnoreCase);
+            }
+            catch (Exception) { return false; }
         }
 
         // ---------- cómo está ----------
@@ -98,7 +117,7 @@ namespace ValleTokens
             string texto = File.ReadAllText(ruta);
             if (texto.Trim() == "") return false;
             var hooks = J.Obj(J.Parse(texto), "hooks");
-            return Eventos(app, que).Any(e => Json.Lista(hooks, e).SelectMany(g => Json.Lista(g, "hooks")).Any(EsMio));
+            return Eventos(app, que).Any(e => Json.Lista(hooks, e).SelectMany(g => Json.Lista(g, "hooks")).Any(h => EsMio(h, app, que)));
         }
 
         // ---------- cambiarlo ----------
@@ -176,7 +195,7 @@ namespace ValleTokens
             return nuevo;
         }
 
-        class Cambio { public string Ruta, Antes, Texto; public bool Habia, ConCopia; }
+        class Cambio { public string Ruta, Texto; public byte[] Antes; public bool ConCopia; }
 
         // Si otro programa lo cambia mientras tanto, se vuelve a empezar con lo suyo
         static void Cambiar(string app, string que, bool si)
@@ -187,7 +206,8 @@ namespace ValleTokens
                 {
                     var c = Preparar(app, que, si);
                     if (c == null) return;
-                    if (Guardar(c)) { Log.Info("Cambiado " + c.Ruta + "."); return; }
+                    if (c.ConCopia) File.WriteAllBytes(c.Ruta + ".antes-de-valletokens", c.Antes);      // la de antes de estar ValleTokens
+                    if (Archivo.Cambiar(c.Ruta, c.Antes, new UTF8Encoding(false).GetBytes(c.Texto))) { Log.Info("Cambiado " + c.Ruta + "."); return; }
                     if (i == 4) throw new IOException(c.Ruta + " está cambiando todo el rato.");
                 }
                 catch (IOException) { if (i == 4) throw; }
@@ -200,24 +220,25 @@ namespace ValleTokens
         {
             string ruta = Ajustes(app);
             var raro = new InvalidDataException("Los ajustes de " + Nombre(app) + " (" + Path.GetFileName(ruta) + ") no se entienden y no se han tocado.");
-            var c = new Cambio { Ruta = ruta, Habia = File.Exists(ruta) };
-            c.Antes = c.Habia ? File.ReadAllText(ruta) : "";
-            bool vacio = c.Antes.Trim() == "";
+            var c = new Cambio { Ruta = ruta, Antes = File.Exists(ruta) ? Archivo.Leer(ruta) : null };
+            string antes = "";
+            if (c.Antes != null) using (var r = new StreamReader(new MemoryStream(c.Antes), Encoding.UTF8)) antes = r.ReadToEnd();
+            bool vacio = antes.Trim() == "";
             if (vacio && !si) return null;
             Dic d;
-            try { d = vacio ? new Dic() : J.Parse(c.Antes); } catch (FormatException) { throw raro; }
+            try { d = vacio ? new Dic() : J.Parse(antes); } catch (FormatException) { throw raro; }
             // De dos claves iguales, el lector solo guarda la última: se perdería la otra
-            if (d == null || d.ContainsKey("hooks") && J.Obj(d, "hooks") == null || !vacio && ClavesEscritas(c.Antes) != Claves(d)) throw raro;
+            if (d == null || d.ContainsKey("hooks") && J.Obj(d, "hooks") == null || !vacio && ClavesEscritas(antes) != Claves(d)) throw raro;
             string igual = J.Serialize(d);
 
             var hooks = J.Obj(d, "hooks") ?? new Dic();
-            c.ConCopia = !hooks.Values.OfType<IList>().SelectMany(l => l.OfType<Dic>()).SelectMany(g => Json.Lista(g, "hooks")).Any(EsMio);
-            foreach (var e in Eventos(app, que)) if (!CambiarEvento(hooks, e, si ? Gancho(app, que) : null)) throw raro;
+            c.ConCopia = c.Antes != null && !hooks.Values.OfType<IList>().SelectMany(l => l.OfType<Dic>()).SelectMany(g => Json.Lista(g, "hooks")).Any(h => EsMio(h, app, DePermisos) || EsMio(h, app, DeTerminadas));
+            foreach (var e in Eventos(app, que)) if (!CambiarEvento(hooks, e, si ? Gancho(app, que) : null, h => EsMio(h, app, que))) throw raro;
             if (hooks.Count > 0) d["hooks"] = hooks; else d.Remove("hooks");
             string esperado = J.Serialize(d);
             if (esperado == igual) return null;
 
-            string salto = c.Antes == "" || c.Antes.Contains("\r\n") ? "\r\n" : "\n";
+            string salto = antes == "" || antes.Contains("\r\n") ? "\r\n" : "\n";
             var s = new StringBuilder();
             Escribir(s, d, "\n");
             c.Texto = s.Append("\n").ToString().Replace("\n", salto);
@@ -232,32 +253,8 @@ namespace ValleTokens
             return d != null ? d.Count + d.Values.Sum(v => Claves(v)) : l != null && !(o is string) ? l.Cast<object>().Sum(v => Claves(v)) : 0;
         }
 
-        // false si entretanto lo ha cambiado otro. La copia de al lado es siempre la de antes de estar ValleTokens.
-        static bool Guardar(Cambio c)
-        {
-            string nuevo = c.Ruta + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".nuevo";
-            File.WriteAllText(nuevo, c.Texto, new UTF8Encoding(false));
-            try
-            {
-                if (!c.Habia)
-                {
-                    try { File.Move(nuevo, c.Ruta); return true; }
-                    catch (IOException) { if (File.Exists(c.Ruta)) return false; throw; }
-                }
-                // Mientras se compara y se sustituye, nadie más puede escribir en él
-                using (var f = new FileStream(c.Ruta, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
-                using (var r = new StreamReader(f, Encoding.UTF8))
-                {
-                    if (r.ReadToEnd() != c.Antes) return false;
-                    File.Replace(nuevo, c.Ruta, c.ConCopia ? c.Ruta + ".antes-de-valletokens" : null);
-                    return true;
-                }
-            }
-            finally { if (File.Exists(nuevo)) File.Delete(nuevo); }
-        }
-
         // hook: el que debe quedar, o null para quitarlo. false si el evento no tiene la forma esperada.
-        static bool CambiarEvento(Dic hooks, string evento, Dic hook)
+        static bool CambiarEvento(Dic hooks, string evento, Dic hook, Func<object, bool> esMio)
         {
             object lista;
             var grupos = new List<object>();
@@ -271,12 +268,12 @@ namespace ValleTokens
             foreach (var g in grupos.OfType<Dic>().ToArray())
             {
                 var suyos = Json.Ver(g, "hooks") as IList;
-                if (suyos == null || !suyos.Cast<object>().Any(EsMio)) continue;
+                if (suyos == null || !suyos.Cast<object>().Any(esMio)) continue;
                 tocado = true;
                 var quedan = new List<object>();
                 foreach (var h in suyos)
                 {
-                    if (!EsMio(h)) { quedan.Add(h); continue; }
+                    if (!esMio(h)) { quedan.Add(h); continue; }
                     if (puesto) continue;
                     quedan.Add(Json.Llano(h) == Json.Llano(hook) ? h : hook);   // en su mismo sitio: Codex recuerda la confianza por la posición
                     puesto = true;

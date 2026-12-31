@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -174,6 +175,7 @@ namespace ValleTokens
         // En los cambios de un archivo: su ruta en gris, lo que se quita en rojo y lo que se pone en verde
         void Colorear(TextBlock t, string s)
         {
+            if (p.EsPlan) { Marcas(t, s); return; }
             if (!p.EsCambio) { t.Text = s; return; }
             var lineas = s.Split('\n');
             Func<int, string> color = i => lineas[i].StartsWith("-") ? "Mal" : lineas[i].StartsWith("+") ? "Mas" : lineas[i].StartsWith("*** Borrar ") ? "Mal" : lineas[i].StartsWith("*** ") || lineas[i].StartsWith("\u27E8") || i == 0 ? "Suave" : "Tinta";
@@ -185,6 +187,38 @@ namespace ValleTokens
                 var r = new Run(string.Join("\n", lineas.Skip(desde).Take(i - desde)) + (i < lineas.Length ? "\n" : ""));
                 r.SetResourceReference(TextElement.ForegroundProperty, c);
                 t.Inlines.Add(r);
+            }
+        }
+
+        // El plan, letra por letra: es lo que se aprueba. Los títulos y las negritas se ven como tales, y sus marcas, en gris.
+        static void Marcas(TextBlock t, string s)
+        {
+            Action<string, string, bool> pon = (x, color, negrita) =>
+            {
+                if (x == "") return;
+                var r = new Run(x);
+                r.SetResourceReference(TextElement.ForegroundProperty, color);
+                if (negrita) r.FontWeight = FontWeights.SemiBold;
+                t.Inlines.Add(r);
+            };
+            bool codigo = false;
+            var l = s.Split('\n');
+            for (int i = 0; i < l.Length; i++)
+            {
+                string fin = i < l.Length - 1 ? "\n" : "";
+                if (Regex.IsMatch(l[i], @"^\s*(```|~~~)")) { codigo = !codigo; pon(l[i] + fin, "Suave", false); continue; }
+                var titulo = codigo ? Match.Empty : Regex.Match(l[i], @"^(#{1,6}[ \t]+)(\S.*)$");
+                if (titulo.Success) { pon(titulo.Groups[1].Value, "Suave", false); pon(titulo.Groups[2].Value + fin, "Tinta", true); continue; }
+                int hecho = 0;
+                if (!codigo)
+                    foreach (Match m in Regex.Matches(l[i], @"`[^`]*`|(?<![\w*/\\])\*\*([\w¿¡«(""][^*/\\`]*)\*\*(?![\w*/\\])"))
+                    {
+                        if (!m.Groups[1].Success) continue;     // entre comillas de código los asteriscos son otra cosa
+                        pon(l[i].Substring(hecho, m.Index - hecho), "Tinta", false);
+                        pon("**", "Suave", false); pon(m.Groups[1].Value, "Tinta", true); pon("**", "Suave", false);
+                        hecho = m.Index + m.Length;
+                    }
+                pon(l[i].Substring(hecho) + fin, "Tinta", false);
             }
         }
 

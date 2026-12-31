@@ -10,7 +10,8 @@ using System.Xml;
 
 namespace ValleTokens
 {
-    // Recoge los permisos que no pasan por un hook (en Codex, los del navegador, por ejemplo): lee, sin escribir, las
+    // Recoge los permisos que no pasan por un hook y no se pueden contestar desde fuera (en Codex, los de acceso a una carpeta
+    // o los del navegador: ni su propio aviso de Windows lleva botones). Lee, sin escribir, las
     // notificaciones que Claude y Codex ya han mandado a Windows, y ninguna otra, y las deja fijas en una burbuja.
     class Aviso { public long Orden; public string App, Sesion, Titulo, Texto; public DateTime Llegada; }
 
@@ -58,7 +59,8 @@ namespace ValleTokens
             {
                 App = a[1], Titulo = (a[1] == "codex" ? "Codex" : "Claude") + " espera tu respuesta",
                 Descripcion = Traductor.Visible(Traductor.Recorte(string.Join("\n", (DeB64(a[3]) + "\n" + DeB64(a[4])).Split('\n').Select(x => x.Trim()).Where(x => x != "").Take(5)), 320)),
-                TextoSi = "Abrir " + (a[1] == "codex" ? "Codex" : "Claude"), TextoNo = null,
+                TextoSi = a[1] == "codex" ? "Decidir en Codex" : "Abrir Claude", TextoNo = null,
+                Nota = a[1] == "codex" ? "Solo se puede contestar en Codex" : "",
                 Enlace = a.Length > 5 ? Peticion.EnlaceA(a[1], DeB64(a[5])) : null
             };
             // Cuando la aplicación retira su propio aviso es que ya está contestado.

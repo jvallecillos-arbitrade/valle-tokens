@@ -22,9 +22,9 @@ Cada burbuja lleva el bichito de Claude o el icono de Codex, animado, para saber
 
 Las dos cosas vienen desactivadas. Actívalas en **Más**: «Permisos» y «Sesiones terminadas». Se pueden apagar cuando quieras: las burbujas abiertas se quitan sin contestar. Con «Probar los avisos» ves cómo son. Codex pide además confiar en ellas una vez: en sus ajustes, abre **Hooks** y pulsa **Confiar** en cada una.
 
-- Si te salen también los avisos propios de Claude o de Codex, apágalos en sus ajustes: las burbujas no dependen de ellos. La excepción son unos pocos permisos, como los del navegador en Codex, que solo llegan por esos avisos.
+- Si te salen también los avisos propios de Claude o de Codex, apágalos en sus ajustes: las burbujas no dependen de ellos. La excepción son esos permisos de Codex que solo se contestan allí: llegan por sus avisos.
 - Si en Codex usas la revisión automática, la burbuja no sale: decide su revisor.
-- Algunos permisos de Codex (los del navegador, por ejemplo) no se pueden contestar desde fuera. Para esos sale una burbuja fija con el botón «Abrir Codex».
+- Algunos permisos de Codex (los de acceso a una carpeta o a la red y los del navegador) solo se pueden contestar en Codex. Para esos sale una burbuja fija que lo dice, con el botón «Decidir en Codex».
 
 ## Reinicios extra
 

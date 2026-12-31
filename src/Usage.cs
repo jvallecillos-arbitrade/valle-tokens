@@ -336,10 +336,10 @@ namespace ValleTokens
         {
             for (int i = 0; ; i++)
             {
-                string tmp = file + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".valletokens.tmp";
                 try
                 {
-                    var root = J.Parse(File.ReadAllText(file));
+                    byte[] leido = Archivo.Leer(file);
+                    var root = J.Parse(new StreamReader(new MemoryStream(leido), Encoding.UTF8).ReadToEnd());
                     var o = J.Obj(root, "claudeAiOauth");
                     if (o == null || J.Str(o, "refreshToken") != antes)
                     {
@@ -349,14 +349,13 @@ namespace ValleTokens
                     o["accessToken"] = at;
                     o["refreshToken"] = rt;
                     o["expiresAt"] = expiresAt;
-                    File.WriteAllText(tmp, J.Serialize(root), new UTF8Encoding(false));
-                    File.Replace(tmp, file, null);
+                    // si otro la ha cambiado en ese instante, queda la suya y se vuelve a mirar
+                    if (!Archivo.Cambiar(file, leido, new UTF8Encoding(false).GetBytes(J.Serialize(root)))) { if (i < 10) continue; return null; }
                     Log.Info("Sesión de Claude renovada.");
                     return o;
                 }
                 catch (Exception ex)
                 {
-                    try { File.Delete(tmp); } catch { }
                     // En uso un momento: el acceso anterior ya no vale, así que merece la pena insistir
                     if ((ex is IOException && !(ex is FileNotFoundException) || ex is FormatException) && i < 10) { System.Threading.Thread.Sleep(200); continue; }
                     Log.Error("Guardar la sesión renovada de Claude Code", ex);
