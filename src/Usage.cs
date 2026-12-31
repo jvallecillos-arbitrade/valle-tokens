@@ -322,7 +322,7 @@ namespace ValleTokens
                 if (nrt == "") nrt = rt;
                 double expiresIn = J.Num(d, "expires_in") ?? 3600;
                 long expiresAt = (long)((DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds + expiresIn * 1000);
-                var queda = Save(file, rt, at, nrt, expiresAt);
+                var queda = Save(file, rt, J.Str(o, "accessToken"), at, nrt, expiresAt);
                 if (queda == null) return false;
                 o = queda;
                 return J.Str(o, "accessToken") != "" && !Expired(o);
@@ -332,7 +332,7 @@ namespace ValleTokens
 
         // Guarda lo renovado, si la sesión del archivo sigue siendo la que lo pidió: entretanto se puede haber entrado con otra
         // cuenta o salido. Devuelve la que queda en el archivo; null si no se ha podido guardar.
-        static Dictionary<string, object> Save(string file, string antes, string at, string rt, long expiresAt)
+        static Dictionary<string, object> Save(string file, string antes, string accesoAntes, string at, string rt, long expiresAt)
         {
             for (int i = 0; ; i++)
             {
@@ -341,7 +341,9 @@ namespace ValleTokens
                     byte[] leido = Archivo.Leer(file);
                     var root = J.Parse(new StreamReader(new MemoryStream(leido), Encoding.UTF8).ReadToEnd());
                     var o = J.Obj(root, "claudeAiOauth");
-                    if (o == null || J.Str(o, "refreshToken") != antes)
+                    // con la misma sesión, también puede haberla renovado otro y que su acceso dure más
+                    if (o == null || J.Str(o, "refreshToken") != antes ||
+                        rt == antes && J.Str(o, "accessToken") != accesoAntes && (J.Num(o, "expiresAt") ?? 0) >= expiresAt)
                     {
                         Log.Info("La sesión de Claude ha cambiado mientras se renovaba: se deja la nueva.");
                         return o ?? new Dictionary<string, object>();

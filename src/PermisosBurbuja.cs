@@ -55,7 +55,7 @@ namespace ValleTokens
             raiz.Children.Add(Cabecera());
             medio = new StackPanel();
             var g = new Grupo(FilaSesion(), p.Aviso == "" ? null : Lista.Fila(Lista.Texto(p.Aviso, Lista.Letra_, "Mal", FontWeights.SemiBold)),
-                p.Nota == "" ? null : Lista.Fila(Lista.Normal(p.Nota)), p.Detalle.Trim() == "" ? null : Bloque(), FilaRecordar());
+                p.Nota == "" ? null : Lista.Fila(Pintor.En(Lista.Normal(""), p.Nota)), p.Detalle.Trim() == "" ? null : Bloque(), FilaRecordar());
             if (!g.Vacio) medio.Children.Add(g);
             if (p.Pregunta != null) Opciones(medio);
             marco.Content = medio;
@@ -172,53 +172,41 @@ namespace ValleTokens
             return Lista.Pila(detalle, sigue);
         }
 
-        // En los cambios de un archivo: su ruta en gris, lo que se quita en rojo y lo que se pone en verde
+        // En los cambios de un archivo, lo que se quita en rojo y lo que se pone en verde
         void Colorear(TextBlock t, string s)
         {
-            if (p.EsPlan) { Marcas(t, s); return; }
-            if (!p.EsCambio) { t.Text = s; return; }
-            var lineas = s.Split('\n');
-            Func<int, string> color = i => lineas[i].StartsWith("-") ? "Mal" : lineas[i].StartsWith("+") ? "Mas" : lineas[i].StartsWith("*** Borrar ") ? "Mal" : lineas[i].StartsWith("*** ") || lineas[i].StartsWith("\u27E8") || i == 0 ? "Suave" : "Tinta";
-            for (int i = 0; i < lineas.Length;)
+            if (!p.EsPlan && !p.EsCambio) { Pintor.En(t, s); return; }
+            var pinta = new Pintor(t);
+            if (p.EsPlan) Marcas(pinta, s);
+            else foreach (var l in s.Split('\n').Select((x, i) => i == 0 ? x : "\n" + x))
             {
-                int desde = i;
-                string c = color(i);
-                while (i < lineas.Length && color(i) == c) i++;
-                var r = new Run(string.Join("\n", lineas.Skip(desde).Take(i - desde)) + (i < lineas.Length ? "\n" : ""));
-                r.SetResourceReference(TextElement.ForegroundProperty, c);
-                t.Inlines.Add(r);
+                string x = l.TrimStart('\n');
+                pinta.Pon(l, x.StartsWith("-") || x.StartsWith("*** Borrar ") ? "Mal" : x.StartsWith("+") ? "Mas" : x.StartsWith("*** ") ? "Suave" : "Tinta");
             }
+            pinta.Fin();
         }
 
         // El plan, letra por letra: es lo que se aprueba. Los títulos y las negritas se ven como tales, y sus marcas, en gris.
-        static void Marcas(TextBlock t, string s)
+        static void Marcas(Pintor pinta, string s)
         {
-            Action<string, string, bool> pon = (x, color, negrita) =>
-            {
-                if (x == "") return;
-                var r = new Run(x);
-                r.SetResourceReference(TextElement.ForegroundProperty, color);
-                if (negrita) r.FontWeight = FontWeights.SemiBold;
-                t.Inlines.Add(r);
-            };
             bool codigo = false;
             var l = s.Split('\n');
             for (int i = 0; i < l.Length; i++)
             {
                 string fin = i < l.Length - 1 ? "\n" : "";
-                if (Regex.IsMatch(l[i], @"^\s*(```|~~~)")) { codigo = !codigo; pon(l[i] + fin, "Suave", false); continue; }
+                if (Regex.IsMatch(l[i], @"^\s*(```|~~~)")) { codigo = !codigo; pinta.Pon(l[i] + fin, "Suave"); continue; }
                 var titulo = codigo ? Match.Empty : Regex.Match(l[i], @"^(#{1,6}[ \t]+)(\S.*)$");
-                if (titulo.Success) { pon(titulo.Groups[1].Value, "Suave", false); pon(titulo.Groups[2].Value + fin, "Tinta", true); continue; }
+                if (titulo.Success) { pinta.Pon(titulo.Groups[1].Value, "Suave"); pinta.Pon(titulo.Groups[2].Value + fin, "Tinta", true); continue; }
                 int hecho = 0;
                 if (!codigo)
                     foreach (Match m in Regex.Matches(l[i], @"`[^`]*`|(?<![\w*/\\])\*\*([\w¿¡«(""][^*/\\`]*)\*\*(?![\w*/\\])"))
                     {
                         if (!m.Groups[1].Success) continue;     // entre comillas de código los asteriscos son otra cosa
-                        pon(l[i].Substring(hecho, m.Index - hecho), "Tinta", false);
-                        pon("**", "Suave", false); pon(m.Groups[1].Value, "Tinta", true); pon("**", "Suave", false);
+                        pinta.Pon(l[i].Substring(hecho, m.Index - hecho), "Tinta");
+                        pinta.Pon("**", "Suave"); pinta.Pon(m.Groups[1].Value, "Tinta", true); pinta.Pon("**", "Suave");
                         hecho = m.Index + m.Length;
                     }
-                pon(l[i].Substring(hecho) + fin, "Tinta", false);
+                pinta.Pon(l[i].Substring(hecho) + fin, "Tinta");
             }
         }
 
@@ -321,6 +309,40 @@ namespace ValleTokens
             ocultas.ToolTip = s.Ocultas + " más esperando";
             ocultas.Visibility = s.Ocultas > 0 ? Visibility.Visible : Visibility.Collapsed;
             resumen.Margin = new Thickness(0, 0, s.Ocultas > 0 ? 72 : 44, 0);
+        }
+    }
+
+    // Escribe por trozos de color. Lo que va entre las marcas de Json.Rotulo lo pone la burbuja: siempre en gris.
+    class Pintor
+    {
+        readonly TextBlock t;
+        readonly System.Text.StringBuilder junto = new System.Text.StringBuilder();
+        string color = ""; bool negrita; int hondo;
+        public Pintor(TextBlock t) { this.t = t; }
+
+        public static TextBlock En(TextBlock t, string s) { var p = new Pintor(t); p.Pon(s, "Tinta"); p.Fin(); return t; }
+
+        public void Pon(string s, string de, bool fuerte = false)
+        {
+            foreach (var x in Regex.Split(s, "([" + Json.Abre + Json.Cierra + "])"))
+            {
+                if (x == "") continue;
+                if (x[0] == Json.Abre) { hondo++; continue; }
+                if (x[0] == Json.Cierra) { hondo--; continue; }
+                string c = hondo > 0 ? "Suave" : de; bool n = hondo <= 0 && fuerte;
+                if (c != color || n != negrita) { Fin(); color = c; negrita = n; }
+                junto.Append(x);
+            }
+        }
+
+        public void Fin()
+        {
+            if (junto.Length == 0) return;
+            var r = new Run(junto.ToString());
+            r.SetResourceReference(TextElement.ForegroundProperty, color);
+            if (negrita) r.FontWeight = FontWeights.SemiBold;
+            t.Inlines.Add(r);
+            junto.Clear();
         }
     }
 }

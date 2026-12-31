@@ -27,10 +27,12 @@ namespace ValleTokens
         static string Ajustes(string app) { return app == "codex" ? Path.Combine(CodexSource.Dir, "hooks.json") : Path.Combine(ClaudeSource.ConfigDir, "settings.json"); }
         static string[] Eventos(string app, string que) { return que == DePermisos ? new[] { Permiso } : app == "codex" ? new[] { Fin } : new[] { Fin, FinConError }; }
 
+        static int Espera(string que) { return que == DePermisos ? UnDia : 10; }
+
         static Dic Gancho(string app, string que)
         {
             string orden = que == DePermisos ? Permisos.Orden : Terminadas.Orden;
-            int espera = que == DePermisos ? UnDia : 10;
+            int espera = Espera(que);
             if (app == "claude") return new Dic { { "type", "command" }, { "command", Exe }, { "args", new object[] { orden, "claude" } }, { "timeout", espera } };
             // Codex en Windows pasa la orden por PowerShell: una ruta con espacios entre comillas dobles no se ejecuta
             string exe = Regex.IsMatch(Exe, @"^[\w:\\.\-]+$") ? Exe : "& '" + Exe.Replace("'", "''") + "'";
@@ -43,6 +45,7 @@ namespace ValleTokens
             var h = hook as Dic;
             if (h == null || Json.Texto(h, "type") != "command" || h.Keys.Any(k => k != "type" && k != "command" && k != "args" && k != "timeout")) return false;
             string c = Json.Texto(h, "command"), orden = que == DePermisos ? Permisos.Orden : Terminadas.Orden;
+            if (!Espera(que).Equals(Json.Ver(h, "timeout"))) return false;
             if (app == "claude")
             {
                 var args = Json.Ver(h, "args") as IList;
@@ -55,6 +58,10 @@ namespace ValleTokens
             string dentro = c.Substring(3, c.Length - 4).Replace("''", "'");
             return "& '" + dentro.Replace("'", "''") + "'" == c && EsRuta(dentro);
         }
+
+        // Los grupos se ponen sin condiciones. Uno que solo vale para ciertas herramientas lo ha hecho alguien a mano: no se toca ni cuenta.
+        static bool SinCondiciones(Dic g) { return g.All(x => x.Key == "hooks" || x.Key == "matcher" && (x.Value == null || "".Equals(x.Value) || "*".Equals(x.Value))); }
+        static IEnumerable<Dic> Ganchos(Dic hooks, string evento) { return Json.Lista(hooks, evento).Where(SinCondiciones).SelectMany(g => Json.Lista(g, "hooks")); }
 
         // La ruta completa de un ValleTokens.exe, y nada más: ni otro programa delante ni una ruta a medias
         static bool EsRuta(string r)
@@ -107,7 +114,7 @@ namespace ValleTokens
             string texto = File.ReadAllText(ruta);
             if (texto.Trim() == "") return false;
             var hooks = J.Obj(J.Parse(texto), "hooks");
-            return Eventos(app, que).All(e => Json.Lista(hooks, e).SelectMany(g => Json.Lista(g, "hooks")).Any(h => Json.Llano(h) == buscado));
+            return Eventos(app, que).All(e => Ganchos(hooks, e).Any(h => Json.Llano(h) == buscado));
         }
 
         static bool TieneAlguno(string app, string que)
@@ -117,7 +124,7 @@ namespace ValleTokens
             string texto = File.ReadAllText(ruta);
             if (texto.Trim() == "") return false;
             var hooks = J.Obj(J.Parse(texto), "hooks");
-            return Eventos(app, que).Any(e => Json.Lista(hooks, e).SelectMany(g => Json.Lista(g, "hooks")).Any(h => EsMio(h, app, que)));
+            return Eventos(app, que).Any(e => Ganchos(hooks, e).Any(h => EsMio(h, app, que)));
         }
 
         // ---------- cambiarlo ----------
@@ -206,13 +213,21 @@ namespace ValleTokens
                 {
                     var c = Preparar(app, que, si);
                     if (c == null) return;
-                    if (c.ConCopia) File.WriteAllBytes(c.Ruta + ".antes-de-valletokens", c.Antes);      // la de antes de estar ValleTokens
+                    if (c.ConCopia) Copiar(c);
                     if (Archivo.Cambiar(c.Ruta, c.Antes, new UTF8Encoding(false).GetBytes(c.Texto))) { Log.Info("Cambiado " + c.Ruta + "."); return; }
                     if (i == 4) throw new IOException(c.Ruta + " está cambiando todo el rato.");
                 }
                 catch (IOException) { if (i == 4) throw; }
                 System.Threading.Thread.Sleep(150);
             }
+        }
+
+        // Cómo estaba antes de poner ValleTokens. La primera copia no se pisa nunca; si se quita y se vuelve a poner, la de entonces va aparte.
+        static void Copiar(Cambio c)
+        {
+            string primera = c.Ruta + ".antes-de-valletokens";
+            if (!File.Exists(primera)) File.WriteAllBytes(primera, c.Antes);
+            else if (!File.ReadAllBytes(primera).SequenceEqual(c.Antes)) File.WriteAllBytes(primera + "-ultima", c.Antes);
         }
 
         // Lo que habría que escribir; null si ya está bien. Si el archivo no se entiende, salta la excepción y no se toca.
@@ -232,7 +247,7 @@ namespace ValleTokens
             string igual = J.Serialize(d);
 
             var hooks = J.Obj(d, "hooks") ?? new Dic();
-            c.ConCopia = c.Antes != null && !hooks.Values.OfType<IList>().SelectMany(l => l.OfType<Dic>()).SelectMany(g => Json.Lista(g, "hooks")).Any(h => EsMio(h, app, DePermisos) || EsMio(h, app, DeTerminadas));
+            c.ConCopia = c.Antes != null && !hooks.Keys.SelectMany(e => Ganchos(hooks, e)).Any(h => EsMio(h, app, DePermisos) || EsMio(h, app, DeTerminadas));
             foreach (var e in Eventos(app, que)) if (!CambiarEvento(hooks, e, si ? Gancho(app, que) : null, h => EsMio(h, app, que))) throw raro;
             if (hooks.Count > 0) d["hooks"] = hooks; else d.Remove("hooks");
             string esperado = J.Serialize(d);
@@ -268,7 +283,7 @@ namespace ValleTokens
             foreach (var g in grupos.OfType<Dic>().ToArray())
             {
                 var suyos = Json.Ver(g, "hooks") as IList;
-                if (suyos == null || !suyos.Cast<object>().Any(esMio)) continue;
+                if (suyos == null || !SinCondiciones(g) || !suyos.Cast<object>().Any(esMio)) continue;
                 tocado = true;
                 var quedan = new List<object>();
                 foreach (var h in suyos)
